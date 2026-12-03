@@ -12,6 +12,7 @@ import {
 import {
   EDGES,
   RIM_PROFILE,
+  YACHT_TRAY_SCALE,
   dieSide,
   TRAY,
   SURFACES,
@@ -157,9 +158,10 @@ function prism(pointsA, pointsB, material, kind) {
   return staticConvex([...pointsA, ...pointsB], faces, material, kind);
 }
 
-function addTray(world, floorMaterial, railMaterial) {
+function addTray(world, floorMaterial, railMaterial, scale) {
+  const point = (x, y, z) => new Vec3(x * scale.x, y * scale.y, z * scale.z);
   const floor = footprint(0.001);
-  const layer = (y) => floor.map(([x, z]) => new Vec3(x, y, z));
+  const layer = (y) => floor.map(([x, z]) => point(x, y, z));
   world.addBody(prism(layer(TRAY.base), layer(0), floorMaterial, "floor"));
   const profile = [
     [0, TRAY.base],
@@ -168,7 +170,7 @@ function addTray(world, floorMaterial, railMaterial) {
     [TRAY.outer, TRAY.base],
   ];
   const rings = profile.map(([offset, y]) =>
-    footprint(offset).map(([x, z]) => new Vec3(x, y, z)),
+    footprint(offset).map(([x, z]) => point(x, y, z)),
   );
   for (let i = 0; i < floor.length; i++) {
     world.addBody(
@@ -183,7 +185,7 @@ function addTray(world, floorMaterial, railMaterial) {
   const desk = new Body({
     material: railMaterial,
     shape: new Plane(),
-    position: new Vec3(0, TRAY.base - 0.005, 0),
+    position: new Vec3(0, TRAY.base * scale.y - 0.005, 0),
   });
   desk.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
   desk.kind = "desk";
@@ -244,7 +246,9 @@ export class DiceTable {
     this.floorPair = this.addPair(this.dieMaterial, this.floorMaterial);
     this.railPair = this.addPair(this.dieMaterial, this.railMaterial);
     this.dicePair = this.addPair(this.dieMaterial, this.dieMaterial);
-    addTray(this.world, this.floorMaterial, this.railMaterial);
+    this.trayScale =
+      options.trayStyle === "yacht" ? YACHT_TRAY_SCALE : { x: 1, y: 1, z: 1 };
+    addTray(this.world, this.floorMaterial, this.railMaterial, this.trayScale);
     this.bodies = [];
     this.reset(options);
   }
@@ -270,20 +274,28 @@ export class DiceTable {
     this.elapsed = 0;
     this.quiet = 0;
     this.sampleClock = 0;
-    const side = dieSide(count);
+    const side = options.side ?? dieSide(count);
     const placements =
-      count === 1
-        ? [[0, 0, 5, 0.3]]
-        : count === 2
-          ? [
-              [-0.91, 0.35, 5, -0.43],
-              [0.96, -0.34, 3, 0.48],
-            ]
-          : [
-              [-1.4, 0.27, 5, -0.41],
-              [0.04, -0.69, 3, 0.35],
-              [1.3, 0.49, 2, -0.27],
-            ];
+      count === 5
+        ? [
+            [-0.05, -0.88, 1, 0.13],
+            [1.05, -1.03, 2, -0.22],
+            [2.12, -0.68, 3, 0.18],
+            [0.45, 0.52, 4, -0.26],
+            [1.71, 0.57, 5, 0.16],
+          ]
+        : count === 1
+          ? [[0, 0, 5, 0.3]]
+          : count === 2
+            ? [
+                [-0.91, 0.35, 5, -0.43],
+                [0.96, -0.34, 3, 0.48],
+              ]
+            : [
+                [-1.4, 0.27, 5, -0.41],
+                [0.04, -0.69, 3, 0.35],
+                [1.3, 0.49, 2, -0.27],
+              ];
     this.bodies = placements.map(([x, z, value, yaw]) => {
       const body = new Body({
         mass: dieMass(material, shape, side),
@@ -310,7 +322,10 @@ export class DiceTable {
           (evt.body.kind === "dice" && body.id > evt.body.id)
         )
           return;
-        if (evt.body.kind === "desk") this.invalidReason = "out";
+        if (evt.body.kind === "desk") {
+          this.invalidReason = "out";
+          body.leftTray = true;
+        }
         const speed = Math.abs(evt.contact.getImpactVelocityAlongNormal());
         if (speed > 0.38)
           this.onImpact({
@@ -343,16 +358,20 @@ export class DiceTable {
     }
     height = clamp(height ?? defaultHeight(this.random), 0.18, MAX_LIFT);
     held = clamp(held, 0, height - 0.18);
-    this.rolling = true;
-    this.elapsed = 0;
-    this.quiet = 0;
-    this.sampleClock = 0;
+    this.beginRoll();
     this.bodies.forEach((body, i) => {
       if (index !== null && i !== index) return;
       body.position.y += held;
       this.toss(body, height - held, held, x, z);
     });
     return true;
+  }
+  beginRoll() {
+    this.rolling = true;
+    this.invalidReason = null;
+    this.elapsed = 0;
+    this.quiet = 0;
+    this.sampleClock = 0;
   }
   toss(body, lift, held, x, z) {
     const r = this.random,
@@ -474,7 +493,10 @@ export class DiceTable {
       this.bodies.some(
         (body, i) =>
           tops[i].alignment < 0.965 ||
-          !insideTray(body.position.x, body.position.z),
+          !insideTray(
+            body.position.x / this.trayScale.x,
+            body.position.z / this.trayScale.z,
+          ),
       )
     ) {
       this.invalidReason = "cocked";

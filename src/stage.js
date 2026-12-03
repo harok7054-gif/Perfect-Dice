@@ -5,11 +5,13 @@ import {
   createTray,
   shadowStamp,
   trayShadowStamp,
+  trayVisualScale,
 } from "./model.js";
 import { CanvasTable } from "./canvas-table.js";
 import { clamp, footprint, EDGES, TRAY } from "./config.js";
 
 import { KEY_LIGHT, ShadowMask, shadowCenter, shadowState } from "./shadows.js";
+import { createYachtCup, cupScreenTop } from "./yacht-cup.js";
 
 const HOME = { angle: 0.27, pitch: 0.72, zoom: 1 };
 export class Stage {
@@ -113,12 +115,6 @@ export class Stage {
     this.scene.add(this.tray.group);
     this.shadowTexture = shadowStamp();
     this.shadowPlane = new THREE.PlaneGeometry(1, 1);
-    const outline = footprint(0.001);
-    this.floorClip = outline.map(([x, z], i) => {
-      const [u, v] = outline[(i + 1) % outline.length];
-      const normal = new THREE.Vector3(z - v, 0, u - x).normalize();
-      return new THREE.Plane(normal, -normal.x * x - normal.z * z);
-    });
     const occlusion = new THREE.Mesh(
       new THREE.PlaneGeometry(1, 1),
       new THREE.MeshBasicMaterial({
@@ -129,16 +125,34 @@ export class Stage {
       }),
     );
     occlusion.rotation.x = -Math.PI / 2;
-    occlusion.scale.set(8.8, 6.6, 1);
-    occlusion.position.set(0.09, -0.23, 0.1);
     this.scene.add(occlusion);
+    this.trayOcclusion = occlusion;
   }
   configure(options, bodies) {
     this.options = { ...options };
     this.bodies = bodies;
     this.held = null;
+    this.trayScale = trayVisualScale(options.trayStyle);
+    if (options.trayStyle !== "yacht") this.setCup(null, false);
     if (this.renderer) {
-      this.tray.setSurface(options.surface);
+      this.tray.setSurface(options.surface, options.trayStyle);
+      const scale = this.trayScale;
+      this.tray.group.scale.copy(scale);
+      this.trayOcclusion.scale.set(8.8 * scale.x, 6.6 * scale.z, 1);
+      this.trayOcclusion.position.set(
+        0.09 * scale.x,
+        -0.23 * scale.y,
+        0.1 * scale.z,
+      );
+      const outline = footprint(0.001).map(([x, z]) => [
+        x * scale.x,
+        z * scale.z,
+      ]);
+      this.floorClip = outline.map(([x, z], i) => {
+        const [u, v] = outline[(i + 1) % outline.length];
+        const normal = new THREE.Vector3(z - v, 0, u - x).normalize();
+        return new THREE.Plane(normal, -normal.x * x - normal.z * z);
+      });
       for (const mesh of this.meshes) {
         mesh.traverse((child) => child.material?.dispose());
         this.scene.remove(mesh);
@@ -187,6 +201,24 @@ export class Stage {
       });
     }
     this.sync(bodies, null);
+  }
+  setCup(pose, redraw = true) {
+    this.cupPose = pose;
+    if (this.renderer) {
+      if (pose && !this.cupMesh) {
+        this.cupMesh = createYachtCup();
+        this.scene.add(this.cupMesh);
+      }
+      if (this.cupMesh) {
+        this.cupMesh.visible = Boolean(pose);
+        if (pose) {
+          this.cupMesh.position.set(pose.x, pose.y, pose.z);
+          this.cupMesh.rotation.z = pose.tilt;
+          this.cupMesh.scale.setScalar(pose.scale ?? 1);
+        }
+      }
+    }
+    if (redraw) this.draw();
   }
   resize() {
     const { width, height } = this.host.getBoundingClientRect();
@@ -264,6 +296,7 @@ export class Stage {
     let picked = null,
       min = Infinity;
     this.bodies.forEach((b, i) => {
+      if (b.hidden) return;
       const m = new THREE.Matrix4().compose(
         new THREE.Vector3().copy(b.position),
         new THREE.Quaternion().copy(b.quaternion),
@@ -282,6 +315,7 @@ export class Stage {
     if (picked === null && touch) {
       let nearest = 24;
       this.bodies.forEach((body, i) => {
+        if (body.hidden) return;
         const p = new THREE.Vector3().copy(body.position).project(this.camera);
         const x = rect.left + ((p.x + 1) * rect.width) / 2;
         const y = rect.top + ((1 - p.y) * rect.height) / 2;
@@ -301,12 +335,23 @@ export class Stage {
       bodies.forEach((b, i) => {
         const m = this.meshes[i];
         if (!m) return;
+        const s = this.shadows[i];
+        m.visible = s.floor.visible = s.desk.visible = !b.hidden;
+        if (b.hidden) {
+          s.contact.visible = false;
+          return;
+        }
         m.position.copy(b.position);
         m.quaternion.copy(b.quaternion);
+        m.scale.setScalar(b.side);
         if (held?.index === i) m.position.y += held.height;
-        const s = this.shadows[i],
-          p = m.position;
-        const state = shadowState(p, b.side, this.options.material === "clear");
+        const p = m.position;
+        const state = shadowState(
+          p,
+          b.side,
+          this.options.material === "clear",
+          this.trayScale,
+        );
         if (
           s.mask.update(
             b.quaternion,
@@ -317,7 +362,7 @@ export class Stage {
           s.texture.needsUpdate = true;
         for (const [mesh, y] of [
           [s.floor, 0],
-          [s.desk, TRAY.base],
+          [s.desk, TRAY.base * this.trayScale.y],
         ]) {
           const center = shadowCenter(p, y);
           mesh.position.set(center.x, y + 0.006, center.z);
@@ -342,6 +387,7 @@ export class Stage {
     const { angle, pitch } = this.view;
     let shift = 0;
     for (const [i, b] of this.bodies.entries()) {
+      if (b.hidden) continue;
       const y = b.position.y + (this.held?.index === i ? this.held.height : 0);
       const depth =
         b.position.x * Math.sin(angle) + b.position.z * Math.cos(angle);
@@ -350,12 +396,25 @@ export class Stage {
       const lift = Math.max(0, y - b.side / 2 - 0.15);
       shift = Math.max(shift, Math.min(lift, top - this.halfHeight * 0.88));
     }
+    if (this.cupPose) {
+      shift = Math.max(
+        shift,
+        cupScreenTop(this.cupPose, angle, pitch) - this.halfHeight * 0.94,
+      );
+    }
     if (Math.abs(this.camera.top - this.halfHeight - shift) > 0.00001) {
       this.camera.top = this.halfHeight + shift;
       this.camera.bottom = -this.halfHeight + shift;
       this.camera.updateProjectionMatrix();
     }
     if (this.renderer) this.renderer.render(this.scene, this.camera);
-    else this.software.draw(this.camera, this.options, this.bodies, this.held);
+    else
+      this.software.draw(
+        this.camera,
+        this.options,
+        this.bodies,
+        this.held,
+        this.cupPose,
+      );
   }
 }

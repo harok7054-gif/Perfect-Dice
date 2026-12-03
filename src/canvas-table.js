@@ -2,7 +2,7 @@
 // It projects the same rigid bodies, face frames and tray dimensions as the GPU renderer.
 import { Vector3, Quaternion } from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
-import { frameAxes } from "./model.js";
+import { frameAxes, trayVisualScale } from "./model.js";
 import {
   FACES,
   PIPS,
@@ -12,11 +12,13 @@ import {
   pipStyle,
   RIM_PROFILE,
   footprint,
+  insideTray,
   clamp,
 } from "./config.js";
 import { textureTile } from "./textures.js";
 
 import { KEY_LIGHT, ShadowMask, shadowState, shadowCenter } from "./shadows.js";
+import { CanvasCup, cupDepth } from "./yacht-cup.js";
 
 const geometryCache = new Map();
 const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
@@ -118,9 +120,44 @@ export class CanvasTable {
     ctx.restore();
   }
   ring(offset, y) {
-    return footprint(offset).map(([x, z]) => this.xyz(x, y, z));
+    const scale = this.trayScale;
+    return footprint(offset).map(([x, z]) =>
+      this.xyz(x * scale.x, y * scale.y, z * scale.z),
+    );
   }
-  band(offset0, y0, offset1, y1, base, wood = false) {
+  // The taller game rail occludes the lower part of a die standing near its
+  // front edge. This single closed strip joins the contiguous near-facing
+  // edges of the convex board, so its corners also mask correctly.
+  frontRailMask() {
+    const scale = this.trayScale,
+      cam = this.camera.position,
+      base = footprint();
+    const facing = base.map(([x, z], i) => {
+      const [u, v] = base[(i + 1) % base.length];
+      return (v - z) * scale.z * cam.x - (u - x) * scale.x * cam.z > 1e-8;
+    });
+    const first = facing.findIndex((near, i) => near && !facing[(i + 7) % 8]);
+    if (first < 0) return null;
+    const indices = [first];
+    let index = first;
+    while (facing[index]) {
+      index = (index + 1) % 8;
+      indices.push(index);
+    }
+    const lip = this.ring(0.08, TRAY.wall * 0.99),
+      foot = this.ring(TRAY.outer, TRAY.base);
+    const strip = [
+      ...indices.map((i) => lip[i]),
+      ...indices.reverse().map((i) => foot[i]),
+    ];
+    const mask = new Path2D();
+    mask.rect(-1, -1, this.w + 2, this.h + 2);
+    mask.moveTo(strip[0][0], strip[0][1]);
+    for (const [x, y] of strip.slice(1)) mask.lineTo(x, y);
+    mask.closePath();
+    return mask;
+  }
+  band(offset0, y0, offset1, y1, base, grainKey = null) {
     const A = this.ring(offset0, y0),
       B = this.ring(offset1, y1);
     const faces = A.map((a, i) => {
@@ -132,7 +169,7 @@ export class CanvasTable {
       if ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) >= 0)
         return;
       this.poly(points, base, 0.4);
-      if (wood) {
+      if (grainKey) {
         const d = points[3],
           length = Math.max(
             0.01,
@@ -144,7 +181,7 @@ export class CanvasTable {
             1.15 / Math.max(0.025, Math.hypot(offset1 - offset0, y1 - y0));
         const px = [a[0] + (b[0] - a[0]) * grain, a[1] + (b[1] - a[1]) * grain];
         const py = [a[0] + (d[0] - a[0]) * cross, a[1] + (d[1] - a[1]) * cross];
-        this.texture("wood", points, a, px, py);
+        this.texture(grainKey, points, a, px, py);
         const shade =
           0.12 +
           0.22 *
@@ -153,7 +190,8 @@ export class CanvasTable {
               0,
               1,
             );
-        this.poly(points, "rgba(48,24,15," + shade + ")");
+        const tone = grainKey === "black-ash" ? "13,17,22" : "48,24,15";
+        this.poly(points, "rgba(" + tone + "," + shade + ")");
       }
     });
   }
@@ -164,24 +202,28 @@ export class CanvasTable {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
     ctx.setTransform(this.ratio, 0, 0, this.ratio, 0, -top * this.ratio);
+    const yacht = options.trayStyle === "yacht";
+    const wood = yacht ? "black-ash" : "wood";
     const shadow = this.ring(0.24, -0.25),
       scale = w / (camera.right - camera.left);
     ctx.save();
-    ctx.shadowColor = "rgba(35,52,40,.30)";
+    ctx.shadowColor = yacht ? "rgba(33,20,23,.34)" : "rgba(35,52,40,.30)";
     ctx.shadowBlur = scale * 0.31;
     ctx.shadowOffsetY = scale * 0.1;
     ctx.shadowOffsetX = scale * 0.08;
-    this.poly(shadow, "#88988a");
+    this.poly(shadow, yacht ? "#4b4143" : "#88988a");
     ctx.restore();
-    this.band(0.247, -0.18, 0.23, -0.23, "#51382b");
-    this.band(TRAY.outer, RIM_PROFILE[9][1], 0.247, -0.18, "#7e4e30", true);
+    if (!yacht) {
+      this.band(0.247, -0.18, 0.23, -0.23, "#51382b");
+      this.band(TRAY.outer, RIM_PROFILE[9][1], 0.247, -0.18, "#7e4e30", wood);
+    }
     const trayFloor = this.ring(0.006, 0.001);
     this.texture(
-      options.surface,
+      yacht ? "yacht-felt" : options.surface,
       trayFloor,
       this.xyz(0, 0, 0),
-      this.xyz(2.57, 0, 0),
-      this.xyz(0, 0, 2.57),
+      this.xyz(2.57 * this.trayScale.x, 0, 0),
+      this.xyz(0, 0, 2.57 * this.trayScale.z),
     );
     const grad = ctx.createLinearGradient(
       w * 0.25,
@@ -189,34 +231,59 @@ export class CanvasTable {
       w * 0.8,
       h * 0.86,
     );
-    grad.addColorStop(0, "rgba(7,34,28,.19)");
+    grad.addColorStop(0, yacht ? "rgba(65,9,25,.21)" : "rgba(7,34,28,.19)");
     grad.addColorStop(0.54, "rgba(255,255,236,.065)");
-    grad.addColorStop(1, "rgba(12,25,20,.07)");
+    grad.addColorStop(1, yacht ? "rgba(53,9,19,.12)" : "rgba(12,25,20,.07)");
     this.poly(trayFloor, grad);
     if (["felt", "leather"].includes(options.surface)) {
       ctx.save();
       this.path(this.ring(-0.108, 0.008));
       ctx.setLineDash([scale * 0.039, scale * 0.045]);
-      ctx.strokeStyle = "rgba(219,207,166,.55)";
+      ctx.strokeStyle = yacht
+        ? "rgba(237,161,141,.55)"
+        : "rgba(219,207,166,.55)";
       ctx.lineWidth = Math.max(0.6, scale * 0.012);
       ctx.stroke();
       ctx.restore();
     }
-    const bandColors = [
-      "#75533a",
-      "#75533a",
-      "#94704c",
-      "#aa7e52",
-      "#ab825a",
-      "#be9f6a",
-      "#a07850",
-      "#9c6c45",
-      "#916741",
-    ];
+    const bandColors = yacht
+      ? [
+          "#202025",
+          "#232326",
+          "#414045",
+          "#505055",
+          "#4c4b4d",
+          "#787479",
+          "#414043",
+          "#353337",
+          "#29282c",
+          "#37363a",
+          "#302f33",
+          "#29282d",
+          "#222125",
+        ]
+      : [
+          "#75533a",
+          "#75533a",
+          "#94704c",
+          "#aa7e52",
+          "#ab825a",
+          "#be9f6a",
+          "#a07850",
+          "#9c6c45",
+          "#916741",
+        ];
     for (let k = 1; k <= bandColors.length; k++) {
       const [inner, y0] = RIM_PROFILE[k - 1],
         [outer, y1] = RIM_PROFILE[k];
-      this.band(inner, y0, outer, y1, bandColors[k - 1], k !== 6);
+      this.band(
+        inner,
+        y0,
+        outer,
+        y1,
+        bandColors[k - 1],
+        k !== 6 && k < 12 ? wood : null,
+      );
     }
   }
   drawShadow(body, p, options) {
@@ -226,12 +293,18 @@ export class CanvasTable {
       mask = new ShadowMask();
       this.shadowMasks.set(body, mask);
     }
-    const state = shadowState(p, body.side, options.material === "clear");
+    const state = shadowState(
+      p,
+      body.side,
+      options.material === "clear",
+      this.trayScale,
+    );
     mask.update(body.quaternion, EDGES[options.shape].radius, state.gap);
     const clip = (desk) => {
       this.path(desk ? this.trayOutside : this.trayFloor);
       if (desk) ctx.rect(0, 0, this.w, this.h);
       ctx.clip(desk ? "evenodd" : "nonzero");
+      if (!desk && this.frontMask) ctx.clip(this.frontMask, "evenodd");
     };
     const plane = (x, y, z, span) => {
       const p0 = this.xyz(x - span / 2, y, z - span / 2);
@@ -246,7 +319,7 @@ export class CanvasTable {
         p0[1],
       );
     };
-    for (const y of [TRAY.base, 0]) {
+    for (const y of [TRAY.base * this.trayScale.y, 0]) {
       const c = shadowCenter(p, y);
       ctx.save();
       clip(y !== 0);
@@ -268,11 +341,13 @@ export class CanvasTable {
     ctx.fillRect(0, 0, 1, 1);
     ctx.restore();
   }
-  draw(camera, options, bodies, held) {
+  draw(camera, options, bodies, held, cupPose) {
     this.camera = camera;
+    this.trayScale = trayVisualScale(options.trayStyle);
     const ctx = this.ctx;
     const key = [
       options.surface,
+      options.trayStyle,
       this.w,
       this.h,
       camera.left,
@@ -303,25 +378,44 @@ export class CanvasTable {
     }
     this.trayFloor = this.ring(0.001, 0);
     this.trayOutside = this.ring(TRAY.outer, TRAY.base);
+    this.frontMask =
+      options.trayStyle === "yacht" ? this.frontRailMask() : null;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     ctx.drawImage(this.backdrop, 0, (this.boardTop + frameShift) * this.ratio);
     ctx.setTransform(this.ratio, 0, 0, this.ratio, 0, 0);
-    const ordered = bodies
-      .map((b, i) => {
-        const p = new Vector3().copy(b.position);
-        if (held?.index === i) p.y += held.height;
-        this.drawShadow(b, p, options);
-        return { body: b, p, depth: this.point(p)[2] };
-      })
-      .sort((a, b) => b.depth - a.depth);
+    const ordered = [];
+    bodies.forEach((b, i) => {
+      if (b.hidden) return;
+      const p = new Vector3().copy(b.position);
+      if (held?.index === i) p.y += held.height;
+      this.drawShadow(b, p, options);
+      ordered.push({ body: b, p, depth: this.point(p)[2] });
+    });
+    if (cupPose) {
+      this.cup ??= new CanvasCup();
+      this.cup.shadow(this, cupPose);
+      ordered.push({ cup: true, depth: cupDepth(this, cupPose) });
+    }
+    ordered.sort((a, b) => b.depth - a.depth);
     const appearance = [
       key,
       options.color,
       options.material,
       options.shape,
     ].join("/");
-    ordered.forEach(({ body, p }) => {
+    ordered.forEach(({ body, p, cup }) => {
+      if (cup) {
+        ctx.save();
+        if (
+          this.frontMask &&
+          insideTray(cupPose.x / this.trayScale.x, cupPose.z / this.trayScale.z)
+        )
+          ctx.clip(this.frontMask, "evenodd");
+        this.cup.draw(this, cupPose);
+        ctx.restore();
+        return;
+      }
       let sprite = this.sprites.get(body);
       if (!sprite) {
         sprite = {
@@ -366,6 +460,12 @@ export class CanvasTable {
         sprite.q.copy(q);
         sprite.appearance = appearance;
       }
+      ctx.save();
+      if (
+        this.frontMask &&
+        insideTray(p.x / this.trayScale.x, p.z / this.trayScale.z)
+      )
+        ctx.clip(this.frontMask, "evenodd");
       ctx.drawImage(
         sprite.canvas,
         pos[0] - pixels / (2 * this.ratio),
@@ -373,6 +473,7 @@ export class CanvasTable {
         pixels / this.ratio,
         pixels / this.ratio,
       );
+      ctx.restore();
     });
   }
   die(options, center, q, side) {

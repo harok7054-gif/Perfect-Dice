@@ -1,7 +1,7 @@
 {
   "name":"Perfect Dice",
   "short_name":"Perfect Dice",
-  "description":"재질과 모양을 고르는 오프라인 3D 주사위",
+  "description":"오프라인 3D 주사위 스튜디오와 요트 다이스",
   "lang":"ko","id":"./","scope":"./","start_url":"./index.html","display":"standalone",
   "background_color":"#f5f7f2","theme_color":"#f4f7f2",
   "icons":[

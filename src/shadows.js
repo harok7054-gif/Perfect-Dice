@@ -9,8 +9,10 @@ export const MASK_SPAN = 3.9; // In die widths, including the penumbra.
 export function shadowCenter(p, groundY) {
   return { x: p.x + dx * (p.y - groundY), z: p.z + dz * (p.y - groundY) };
 }
-export function shadowState(p, side, clear) {
-  const groundY = insideTray(p.x, p.z, TRAY.outer) ? 0 : TRAY.base;
+export function shadowState(p, side, clear, scale = { x: 1, y: 1, z: 1 }) {
+  const groundY = insideTray(p.x / scale.x, p.z / scale.z, TRAY.outer)
+    ? 0
+    : TRAY.base * scale.y;
   const gap = Math.max(0, (p.y - groundY) / side - 0.5);
   return {
     groundY,

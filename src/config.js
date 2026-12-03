@@ -26,11 +26,11 @@ export const EDGES = {
   round: { label: "둥근", radius: 0.205 },
 };
 export const DEFAULTS = {
-  material: "clear",
+  material: "solid",
   color: "#86ced2",
   shape: "soft",
   count: 1,
-  surface: "felt",
+  surface: "neoprene",
 };
 export const TRAY = {
   x: 3.43,
@@ -40,7 +40,8 @@ export const TRAY = {
   outer: 0.273,
   base: -0.226,
 };
-// Cross-section of the walnut rim. The two renderers share its upper profile with the collider.
+export const YACHT_TRAY_SCALE = { x: 1.23, y: 2.1, z: 1.27 };
+// The renderers share this rim cross section with the collider.
 export const RIM_PROFILE = [
   [0, -0.008],
   [0.014, TRAY.wall * 0.07],

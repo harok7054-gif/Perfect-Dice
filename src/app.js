@@ -10,6 +10,8 @@ import {
 } from "./config.js";
 import { dragThrow } from "./throw-input.js";
 import { DiceTable } from "./physics.js";
+import { linkedDice, isYachtRoute, yachtLink } from "./yacht-throw.js";
+import { setupYacht } from "./yacht-ui.js";
 import { DiceAudio } from "./audio.js";
 import { setupFullscreen } from "./fullscreen.js";
 import { Stage } from "./stage.js";
@@ -22,7 +24,7 @@ if (location.hostname.endsWith(".chatgpt.site"))
 const $ = (id) => document.getElementById(id);
 const icon = (id) =>
   '<svg class="icon" aria-hidden="true"><use href="#i-' + id + '"/></svg>';
-const settings = { ...DEFAULTS };
+const settings = { ...DEFAULTS, ...linkedDice(location.hash) };
 const audio = new DiceAudio();
 const simulation = new DiceTable(settings, (impact) => audio.impact(impact));
 const stage = new Stage($("stage"));
@@ -110,6 +112,7 @@ group("surfaces", "surface", SURFACES, (b, v, o) => {
     );
 });
 function controls() {
+  $("open-yacht").href = $("yacht-window").href = yachtLink(settings);
   for (const { b, field, value } of choices) {
     b.setAttribute("aria-pressed", String(settings[field] === value));
     b.disabled = simulation.rolling;
@@ -212,7 +215,7 @@ function showInvalid() {
 }
 function frame(now) {
   loop = 0;
-  if (!simulation.rolling || document.hidden) return;
+  if (!simulation.rolling || document.hidden || yacht.active) return;
   carry += Math.min((now - frameTime) / 1000, 0.24);
   frameTime = now;
   let result = null;
@@ -226,7 +229,7 @@ function frame(now) {
   else if (simulation.invalidReason) showInvalid();
 }
 function roll(args = {}) {
-  if (simulation.rolling || $("how").open) return;
+  if (simulation.rolling || yacht.active || $("how").open) return;
   audio.unlock();
   clearPop();
   if (!simulation.launch(args)) return;
@@ -396,7 +399,8 @@ $("music").onclick = async () => {
     status("오디오 사용 불가");
   }
 };
-$("home").onclick = () => {
+function resetStudio() {
+  yacht.forget();
   if (loop) cancelAnimationFrame(loop);
   loop = 0;
   Object.assign(settings, DEFAULTS);
@@ -405,9 +409,36 @@ $("home").onclick = () => {
   stage.home();
   zoom(1);
   reconfigure(true);
+}
+function resumeStudio() {
+  stage.resize();
+  stage.sync(simulation.bodies, null);
+  if (simulation.rolling && !loop && !document.hidden) {
+    frameTime = performance.now();
+    carry = 0;
+    loop = requestAnimationFrame(frame);
+  }
+}
+const yacht = setupYacht({
+  audio,
+  readStudio: () => settings,
+  enterStudioPause: () => {
+    clearDrag();
+    if (loop) cancelAnimationFrame(loop);
+    loop = 0;
+  },
+  leaveStudioResume: resumeStudio,
+});
+$("home").onclick = () => {
+  if (yacht.active) yacht.resetFromLogo(resetStudio);
+  else resetStudio();
 };
 const dialog = $("how");
 $("help").onclick = () => {
+  if (yacht.active) {
+    yacht.openHelp();
+    return;
+  }
   clearDrag();
   dialog.showModal();
   $("close-help").focus();
@@ -426,7 +457,15 @@ dialog.addEventListener("click", (e) => {
   }
 });
 document.addEventListener("keydown", (e) => {
-  if (dialog.open || e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (
+    yacht.active ||
+    dialog.open ||
+    e.repeat ||
+    e.ctrlKey ||
+    e.altKey ||
+    e.metaKey
+  )
+    return;
   if (e.code === "Space" && !e.target.closest("button,input,textarea,select")) {
     e.preventDefault();
     clearDrag();
@@ -451,6 +490,7 @@ document.addEventListener("keydown", (e) => {
   }
 });
 document.addEventListener("visibilitychange", () => {
+  if (yacht.active) return;
   if (document.hidden) {
     clearDrag();
     if (loop) cancelAnimationFrame(loop);
@@ -464,6 +504,7 @@ document.addEventListener("visibilitychange", () => {
 stage.configure(settings, simulation.bodies);
 controls();
 zoom(1);
+if (isYachtRoute(location.hash)) yacht.open();
 
 if (location.protocol === "file:")
   $("save-offline").href = location.href.split("#")[0];

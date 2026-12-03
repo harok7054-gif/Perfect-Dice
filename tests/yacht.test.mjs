@@ -1,0 +1,249 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { DEFAULTS, dieSide, contactPair } from "../src/config.js";
+import {
+  CupThrow,
+  yachtOptions,
+  yachtLink,
+  linkedDice,
+} from "../src/yacht-throw.js";
+import {
+  CATEGORIES,
+  YachtMatch,
+  scoreHand,
+  totals,
+  computerChoice,
+} from "../src/yacht-rules.js";
+import { topFace } from "../src/physics.js";
+
+const all = [0, 1, 2, 3, 4],
+  sixes = [6, 6, 6, 6, 6];
+function rng(seed) {
+  return () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+}
+function accept(m, hand) {
+  assert.ok(m.startRoll());
+  assert.ok(m.finishRoll(hand));
+}
+function finishCup(cup) {
+  for (let i = 0; i < 4000; i++) {
+    const r = cup.advance();
+    if (r) return r;
+  }
+  assert.fail("cup sequence did not settle");
+}
+test("studio defaults and Yacht’s five matching dice use the last Studio die size and identity", () => {
+  assert.deepEqual(DEFAULTS, {
+    material: "solid",
+    color: "#86ced2",
+    shape: "soft",
+    count: 1,
+    surface: "neoprene",
+  });
+  const studio = {
+    material: "steel",
+    color: "#ff6f61",
+    shape: "round",
+    surface: "granite",
+    count: 3,
+  };
+  assert.equal(yachtLink(DEFAULTS), "#yacht");
+  assert.deepEqual(linkedDice(yachtLink(studio)), {
+    material: "steel",
+    color: "#ff6f61",
+    shape: "round",
+    count: 3,
+  });
+  assert.deepEqual(linkedDice("#yacht?material=X&count=4"), {});
+  const options = yachtOptions(studio);
+  studio.color = "#444548";
+  assert.deepEqual(options, {
+    material: "steel",
+    color: "#ff6f61",
+    shape: "round",
+    side: dieSide(3),
+    count: 5,
+    surface: "felt",
+    trayStyle: "yacht",
+  });
+  const t = new CupThrow(options);
+  assert.equal(t.dice.length, 5);
+  assert.ok(t.dice.every((d) => d.side === dieSide(3)));
+  assert.equal(
+    t.engine.floorPair.friction,
+    contactPair("steel", "felt").friction,
+  );
+});
+test("2020 Yacht scoring on every ordered five-die hand, including five as a full house", () => {
+  const hist = Array(12).fill(0),
+    maxima = Array(12).fill(0);
+  for (let x = 0; x < 6 ** 5; x++) {
+    const hand = Array.from(
+      { length: 5 },
+      (_, i) => (Math.floor(x / 6 ** i) % 6) + 1,
+    );
+    const points = scoreHand(hand);
+    points.forEach((n, i) => {
+      if (n) hist[i]++;
+      maxima[i] = Math.max(n, maxima[i]);
+    });
+  }
+  assert.deepEqual(maxima, [5, 10, 15, 20, 25, 30, 30, 30, 30, 15, 30, 50]);
+  assert.deepEqual(hist.slice(7), [156, 306, 1200, 240, 6]);
+  assert.deepEqual(scoreHand(sixes), [0, 0, 0, 0, 0, 30, 30, 30, 30, 0, 0, 50]);
+  assert.deepEqual(scoreHand([4, 4, 4, 5, 5]).slice(6), [22, 0, 22, 0, 0, 0]);
+  assert.equal(totals([3, 6, 9, 12, 15, 18, ...Array(6).fill(null)]).bonus, 35);
+  assert.equal(totals([2, 6, 9, 12, 15, 18, ...Array(6).fill(null)]).bonus, 0);
+  assert.equal(totals(maxima).total, 325);
+});
+test("holds, release, invalid throw, early scoring, single-use zero and turn limits", () => {
+  const m = new YachtMatch("local");
+  assert.equal(m.record(0), false);
+  accept(m, [1, 2, 3, 4, 5]);
+  assert.ok(m.toggle(0));
+  assert.ok(m.toggle(4));
+  assert.ok(m.toggle(4));
+  assert.deepEqual(m.startRoll(), [1, 2, 3, 4]);
+  assert.equal(m.startRoll(), null);
+  assert.equal(m.record(8), false);
+  assert.equal(m.finishRoll(null), false);
+  assert.equal(m.rolls, 1);
+  assert.deepEqual(m.startRoll(), [1, 2, 3, 4]);
+  m.finishRoll([null, 1, 1, 2, 3]);
+  assert.deepEqual(m.values, [1, 1, 1, 2, 3]);
+  for (const i of [1, 2, 3, 4]) m.toggle(i);
+  assert.equal(m.canRoll(), false);
+  m.toggle(3);
+  accept(m, [null, null, null, 6, null]);
+  assert.equal(m.rolls, 3);
+  assert.equal(m.toggle(1), false);
+  assert.equal(m.canRoll(), false);
+  assert.ok(m.record(11));
+  assert.equal(m.sheets[0][11], 0);
+  assert.equal(m.player, 1);
+  accept(m, sixes);
+  assert.ok(m.record(11));
+  accept(m, sixes);
+  assert.equal(m.record(11), false);
+});
+test("both players complete 12 turns and get a joint score when tied", () => {
+  const m = new YachtMatch("local");
+  for (let i = 0; i < 12; i++)
+    for (let p = 0; p < 2; p++) {
+      assert.equal(m.round, i + 1);
+      assert.equal(m.player, p);
+      accept(m, Array(5).fill((i % 6) + 1));
+      assert.ok(m.record(i));
+    }
+  assert.equal(m.phase, "finished");
+  assert.equal(m.startRoll(), null);
+  assert.equal(totals(m.sheets[0]).total, totals(m.sheets[1]).total);
+});
+test("computer uses only its hand and sheet and completes a game with legal choices", () => {
+  const m = new YachtMatch(),
+    r = rng(8001);
+  while (!m.done) {
+    const selected = m.startRoll();
+    assert.ok(selected);
+    const faces = Array(5).fill(null);
+    for (const i of selected) faces[i] = Math.floor(r() * 6) + 1;
+    m.finishRoll(faces);
+    const action = computerChoice(m);
+    if (action.hold) {
+      assert.ok(m.rolls < 3 && action.hold.some((v) => !v));
+      m.held = action.hold;
+    } else assert.ok(m.record(action.slot));
+  }
+  assert.ok(m.sheets.every((sheet) => sheet.every(Number.isInteger)));
+});
+test("cup releases actual bodies through its mouth and only returns unlocked dice to the solver", () => {
+  for (const [material, count, seed] of [
+    ["solid", 1, 81],
+    ["clear", 2, 53],
+    ["wood", 3, 171],
+    ["steel", 1, 15],
+  ]) {
+    const s = new CupThrow(
+      yachtOptions({ ...DEFAULTS, material, count }),
+      () => {},
+      rng(seed),
+    );
+    const game = new YachtMatch();
+    const ids = game.startRoll();
+    assert.deepEqual(ids, all);
+    s.begin(ids);
+    assert.equal(
+      s.engine.world.bodies.filter((b) => b.kind === "dice").length,
+      0,
+    );
+    let sawSingle = false;
+    for (let k = 0; k < 160; k++) {
+      s.advance();
+      if (s.released === 1) sawSingle = true;
+    }
+    assert.ok(sawSingle);
+    assert.ok(s.cup.tilt < -1);
+    const first = finishCup(s);
+    assert.ok(first.faces);
+    game.finishRoll(first.faces);
+    assert.deepEqual(
+      first.faces,
+      s.dice.map((b) => topFace(b.quaternion).value),
+    );
+    for (const i of [0, 1, 2, 4]) game.toggle(i);
+    const q = s.dice[1].quaternion.clone();
+    s.showHeld(game.held);
+    s.begin(game.startRoll());
+    const second = finishCup(s);
+    assert.ok(second.faces);
+    game.finishRoll(second.faces);
+    assert.deepEqual(s.dice[1].quaternion.toArray(), q.toArray());
+    assert.equal(
+      s.engine.world.bodies.filter((b) => b.kind === "dice").length,
+      1,
+    );
+    for (const i of [0, 1, 2, 4]) assert.equal(game.values[i], first.faces[i]);
+    s.newHand();
+    assert.equal(s.dice.length, 5);
+    assert.equal(
+      s.engine.world.bodies.filter((b) => b.kind === "dice").length,
+      5,
+    );
+    s.restoreHand(game.values, game.held);
+    assert.deepEqual(
+      s.dice.map((b) => topFace(b.quaternion).value),
+      game.values,
+    );
+  }
+});
+
+test("a full 24-turn physical cup game reaches the final totals with both score sheets filled", () => {
+  const match = new YachtMatch(),
+    cup = new CupThrow(yachtOptions(DEFAULTS), () => {}, rng(20261203));
+  let throws = 0,
+    corrections = 0;
+  while (!match.done) {
+    const indices = match.startRoll();
+    assert.ok(indices);
+    assert.ok(cup.begin(indices));
+    const hand = finishCup(cup);
+    corrections += cup.recoveries;
+    assert.ok(++throws < 100);
+    if (!match.finishRoll(hand.faces)) continue;
+    const decision = computerChoice(match);
+    if (decision.hold) {
+      match.held = decision.hold;
+      cup.showHeld(decision.hold);
+    } else {
+      assert.ok(match.record(decision.slot));
+      if (!match.done) cup.newHand();
+    }
+  }
+  assert.equal(match.turn, 24);
+  assert.ok(match.sheets.every((sheet) => sheet.every(Number.isInteger)));
+  console.log("Physical Yacht match", {
+    throws,
+    corrections,
+    totals: match.sheets.map((s) => totals(s).total),
+  });
+});

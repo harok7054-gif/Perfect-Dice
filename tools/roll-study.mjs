@@ -99,7 +99,7 @@ function sample(label, n, choose) {
   );
 }
 sample("default", 400, (_, r) => ({
-  options: DEFAULTS,
+  options: { ...DEFAULTS, material: "clear", surface: "felt" },
   gesture: { height: inputs.defaultHeight(r) },
 }));
 sample("directional", 360, (i, r) => {

@@ -78,7 +78,7 @@ function wrappedMark(context, x, y, reach, paint) {
   if (offsetX && offsetY) paint(context, x + offsetX, y + offsetY);
 }
 
-function walnut(context, random) {
+function walnut(context, random, black = false) {
   const waviness = noiseField(3, 7, random);
   const broadGrain = noiseField(3, 22, random);
   const rings = noiseField(5, 103, random);
@@ -96,7 +96,8 @@ function walnut(context, random) {
       32 * pore +
       6 * fibers(x, grainY) +
       4 * (random() - 0.5);
-    tone(rgb, 130, 84, 54, shade, 1.25, 0.68);
+    if (black) tone(rgb, 53, 52, 54, shade * 0.44, 0.98, 1.04);
+    else tone(rgb, 130, 84, 54, shade, 1.25, 0.68);
   });
 }
 
@@ -117,15 +118,18 @@ function neoprene(context, random) {
   });
 }
 
-function felt(context, random) {
+function felt(context, random, red = false) {
   const nap = noiseField(61, 55, random);
   const dye = noiseField(7, 9, random);
   raster(context, (x, y, rgb) => {
     const shade = 3.6 * dye(x, y) + 4 * nap(x, y) + (random() - 0.5) * 21;
-    tone(rgb, 57, 105, 94, shade, 0.77, 0.88);
+    if (red) tone(rgb, 160, 42, 56, shade, 1.05, 0.84);
+    else tone(rgb, 57, 105, 94, shade, 0.77, 0.88);
   });
   // Short, scattered fibers give the pile a broken sheen rather than a weave.
   context.lineCap = "round";
+  const light = red ? "rgba(239,149,143,.22)" : "rgba(185,211,184,.22)";
+  const dark = red ? "rgba(79,15,32,.25)" : "rgba(17,53,46,.25)";
   for (let i = 0; i < 10500; i++) {
     const x = random() * size;
     const y = random() * size;
@@ -133,8 +137,7 @@ function felt(context, random) {
     const length = 1 + random() * 3.6;
     const vx = Math.cos(angle) * length;
     const vy = Math.sin(angle) * length;
-    context.strokeStyle =
-      i % 3 === 0 ? "rgba(185,211,184,.22)" : "rgba(17,53,46,.25)";
+    context.strokeStyle = i % 3 === 0 ? light : dark;
     context.lineWidth = 0.35 + 0.36 * random();
     wrappedMark(context, x, y, 6, (ctx, px, py) => {
       ctx.beginPath();
@@ -193,7 +196,7 @@ function cellField(count, random) {
   };
 }
 
-function leather(context, random) {
+function leather(context, random, neutral = false) {
   const pebbles = cellField(66, random);
   const crease = noiseField(25, 28, random);
   const warp = noiseField(17, 22, random);
@@ -211,7 +214,8 @@ function leather(context, random) {
       16 * groove +
       (3 + 12 * highlight) * rim +
       (random() - 0.5) * 7;
-    tone(rgb, 171, 107, 66, shade, 1.08, 0.77);
+    if (neutral) tone(rgb, 181, 174, 168, shade, 1, 0.95);
+    else tone(rgb, 171, 107, 66, shade, 1.08, 0.77);
   });
 }
 
@@ -251,6 +255,12 @@ const recipes = {
   felt: { seed: 0x42a50b9, paint: felt },
   leather: { seed: 0xef130a4b, paint: leather },
   granite: { seed: 0xa134eca2, paint: granite },
+  "yacht-felt": { seed: 0x985ce3, paint: (ctx, rng) => felt(ctx, rng, true) },
+  "black-ash": { seed: 0x4195bb3, paint: (ctx, rng) => walnut(ctx, rng, true) },
+  "cup-hide": {
+    seed: 0xef130a4b,
+    paint: (ctx, rng) => leather(ctx, rng, true),
+  },
 };
 
 /** Shared CanvasTexture or swatch source; callers should treat it as read-only. */
