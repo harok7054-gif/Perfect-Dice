@@ -11,6 +11,8 @@ import {
 } from "cannon-es";
 import {
   EDGES,
+  RIM_PROFILE,
+  dieSide,
   TRAY,
   SURFACES,
   FACES,
@@ -24,6 +26,8 @@ import {
   dieMass,
   contactPair,
 } from "./config.js";
+
+import { defaultHeight } from "./throw-input.js";
 
 const directions = FACES.map((face) => new Vec3(...face.n));
 const up = new Vec3(0, 1, 0);
@@ -41,8 +45,9 @@ export function topFace(q) {
 
 // A rounded cube is a smaller cube swept by a sphere. Generate six flat faces,
 // twelve cylindrical edges and eight spherical octants for contact detection.
-function roundedHull(shape) {
-  if (hulls.has(shape)) return hulls.get(shape);
+function roundedHull(shape, side) {
+  const key = shape + "/" + side;
+  if (hulls.has(key)) return hulls.get(key);
   const r = EDGES[shape].radius,
     a = 0.5 - r,
     steps = 2;
@@ -55,7 +60,7 @@ function roundedHull(shape) {
     const key = p.map((v) => Math.round(v * 1e7)).join(",");
     if (!ids.has(key)) {
       ids.set(key, vertices.length);
-      vertices.push(new Vec3(...p));
+      vertices.push(new Vec3(...p).scale(side));
     }
     return ids.get(key);
   }
@@ -114,7 +119,7 @@ function roundedHull(shape) {
     }
   }
   const hull = new ConvexPolyhedron({ vertices, faces });
-  hulls.set(shape, hull);
+  hulls.set(key, hull);
   return hull;
 }
 
@@ -159,12 +164,7 @@ function addTray(world, floorMaterial, railMaterial) {
   const profile = [
     [0, TRAY.base],
     [0, 0.005],
-    [0.035, 0.215],
-    [0.054, 0.262],
-    [0.08, TRAY.wall],
-    [0.23, TRAY.wall],
-    [0.26, 0.263],
-    [TRAY.outer, 0.229],
+    ...RIM_PROFILE.slice(2, 10),
     [TRAY.outer, TRAY.base],
   ];
   const rings = profile.map(([offset, y]) =>
@@ -195,7 +195,7 @@ export function makeLaunch(lift, random = Math.random) {
   return {
     height,
     vy: Math.sqrt(2 * GRAVITY * height),
-    spin: (7.8 + random() * 5.8) * (0.86 + height * 0.12),
+    spin: (11.5 + random() * 12.5) * (0.94 + height * 0.045),
   };
 }
 
@@ -204,8 +204,24 @@ export function makeLaunch(lift, random = Math.random) {
 class ImpactSolver extends GSSolver {
   solve(dt, world) {
     for (const contact of world.contacts) {
-      if (Math.abs(contact.getImpactVelocityAlongNormal()) < 1.15)
+      const speed = Math.abs(contact.getImpactVelocityAlongNormal());
+      if (speed < 1.15) {
         contact.restitution = 0;
+        continue;
+      }
+      const die =
+        contact.bi.kind === "floor"
+          ? contact.bj
+          : contact.bj.kind === "floor"
+            ? contact.bi
+            : null;
+      // The face-on coefficient is retained for flat drops. A fast edge
+      // contact dissipates more energy in this rigid-body approximation.
+      if (die?.kind === "dice" && speed > 4) {
+        const face = topFace(die.quaternion).alignment;
+        const tilt = clamp((0.992 - face) / 0.13, 0, 1);
+        contact.restitution *= 1 - 0.6 * tilt * clamp((speed - 4) / 7, 0, 1);
+      }
     }
     return super.solve(dt, world);
   }
@@ -254,6 +270,7 @@ export class DiceTable {
     this.elapsed = 0;
     this.quiet = 0;
     this.sampleClock = 0;
+    const side = dieSide(count);
     const placements =
       count === 1
         ? [[0, 0, 5, 0.3]]
@@ -269,10 +286,10 @@ export class DiceTable {
             ];
     this.bodies = placements.map(([x, z, value, yaw]) => {
       const body = new Body({
-        mass: dieMass(material, shape),
+        mass: dieMass(material, shape, side),
         material: this.dieMaterial,
-        shape: roundedHull(shape),
-        position: new Vec3(x, 0.501, z),
+        shape: roundedHull(shape, side),
+        position: new Vec3(x, side / 2 + 0.001, z),
         allowSleep: true,
         sleepSpeedLimit: 0.17,
         sleepTimeLimit: 0.38,
@@ -280,6 +297,7 @@ export class DiceTable {
         angularDamping: 0.045,
       });
       body.kind = "dice";
+      body.side = side;
       body.startX = x;
       body.startZ = z;
       const n = new Vec3(...FACES.find((f) => f.value === value).n),
@@ -316,14 +334,14 @@ export class DiceTable {
       return body;
     });
   }
-  launch({ index = null, height = 1.25, held = 0, x = 0, z = 0 } = {}) {
+  launch({ index = null, height, held = 0, x = 0, z = 0 } = {}) {
     if (this.rolling) return false;
     if (this.invalidReason) {
       this.reset(this.options);
       index = null;
       held = 0;
     }
-    height = clamp(height, 0.18, MAX_LIFT);
+    height = clamp(height ?? defaultHeight(this.random), 0.18, MAX_LIFT);
     held = clamp(held, 0, height - 0.18);
     this.rolling = true;
     this.elapsed = 0;
@@ -332,11 +350,11 @@ export class DiceTable {
     this.bodies.forEach((body, i) => {
       if (index !== null && i !== index) return;
       body.position.y += held;
-      this.toss(body, Math.max(0.18, height - held), x, z);
+      this.toss(body, height - held, held, x, z);
     });
     return true;
   }
-  toss(body, lift, x, z) {
+  toss(body, lift, held, x, z) {
     const r = this.random,
       a = r() * Math.PI * 2,
       { vy, spin } = makeLaunch(lift, r);
@@ -346,25 +364,63 @@ export class DiceTable {
     body.wakeUp();
     body.watch.stable = 0;
     body.position.y += 0.035;
-    const wander = 0.6 + r() * 0.8;
-    const vx =
-      x * 0.72 +
-      Math.cos(a) * wander +
-      (body.startX * 0.85 - body.position.x) * 0.8;
-    const vz =
-      z * 0.72 +
-      Math.sin(a) * wander +
-      (body.startZ * 0.85 - body.position.z) * 0.8;
-    // A user gesture imparts less lateral/angular speed to a heavy die.
-    // Gravity and all contact impulses thereafter are left to the solver.
-    const inertia = clamp((0.0045 / body.mass) ** 0.2, 0.72, 1.1);
-    const scale = inertia * Math.min(1, 3.5 / (Math.hypot(vx, vz) || 1));
-    body.velocity.set(vx * scale, vy, vz * scale);
-    body.angularVelocity.set(
-      Math.cos(angle) * radius * spin * inertia,
-      yAxis * spin * inertia,
-      Math.sin(angle) * radius * spin * inertia,
+    const inertia = clamp((0.0037 / body.mass) ** 0.17, 0.75, 1.08);
+    const flight = (vy + Math.sqrt(vy * vy + 2 * GRAVITY * held)) / GRAVITY;
+    const swipe = Math.hypot(x, z);
+    const spinRate =
+      (spin * inertia) / (1 + 0.22 * held + 0.32 * this.floorPair.restitution);
+    const wx = Math.cos(angle) * radius * spinRate;
+    const wz = Math.sin(angle) * radius * spinRate;
+    const wander = 0.24 + r() * 0.53;
+    // A short swipe responds quickly. Long swipes approach a comfortable
+    // landing distance; a deliberate flick at the lip can still escape.
+    const travel = (1 - Math.exp(-0.8 * swipe)) * 1.38;
+    const reach = swipe ? travel / swipe : 0;
+    const outward = swipe
+      ? Math.max(
+          0,
+          (x * body.position.x + z * body.position.z) /
+            (swipe * (Math.hypot(body.position.x, body.position.z) || 1)),
+        )
+      : 0;
+    const nearRim = Math.max(
+      Math.abs(body.position.x) / TRAY.x,
+      Math.abs(body.position.z) / TRAY.z,
     );
+    const edgeFlick =
+      clamp((nearRim - 0.65) / 0.2, 0, 1) *
+      clamp((swipe - 4.0) / 2, 0, 1) *
+      outward;
+    const centerPull = 0.86 * (1 - edgeFlick);
+    const tx =
+      body.position.x +
+      (body.startX * 0.84 - body.position.x) * centerPull +
+      Math.cos(a) * wander +
+      x * (reach + edgeFlick * 0.37);
+    const tz =
+      body.position.z +
+      (body.startZ * 0.84 - body.position.z) * centerPull +
+      Math.sin(a) * wander +
+      z * (reach + edgeFlick * 0.37);
+    const inset = 1.1 + 0.27 * body.side;
+    const excess = Math.max(
+      1,
+      Math.abs(tx) / (TRAY.x - inset),
+      Math.abs(tz) / (TRAY.z - inset),
+      (Math.abs(tx) + Math.abs(tz)) /
+        (TRAY.x + TRAY.z - TRAY.cut - Math.SQRT2 * inset),
+    );
+    const keep = 1 - (1 - 1 / excess) * 0.92 * (1 - edgeFlick);
+    // Allow space for the roll after impact, with extra runway on hard floors.
+    // Rotation at the lowest point can transfer to lateral motion on contact.
+    const reboundTime = (0.15 + this.floorPair.restitution) * flight;
+    const rollDrift = body.side * 0.2 * reboundTime * (1 - edgeFlick);
+    const duration = flight + reboundTime * (1 - edgeFlick);
+    const vx = (tx * keep - body.position.x + wz * rollDrift) / duration;
+    const vz = (tz * keep - body.position.z - wx * rollDrift) / duration;
+    const speedLimit = Math.min(1, 4.6 / (Math.hypot(vx, vz) || 1));
+    body.velocity.set(vx * speedLimit, vy, vz * speedLimit);
+    body.angularVelocity.set(wx, yAxis * spinRate, wz);
     body.aabbNeedsUpdate = true;
   }
   checkRest(body) {

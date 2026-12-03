@@ -5,7 +5,7 @@ import {
   FACES,
   PIPS,
   EDGES,
-  TRAY,
+  RIM_PROFILE,
   PIP_RADIUS,
   pipStyle,
   footprint,
@@ -291,22 +291,6 @@ export function createTray() {
     color: "#52362b",
     roughness: 0.51,
   });
-  const profile = [
-    [0, -0.008],
-    [0.014, 0.02],
-    [0.035, 0.215],
-    [0.054, 0.262],
-    [0.08, 0.283],
-    [0.155, TRAY.wall],
-    [0.168, TRAY.wall],
-    [0.23, 0.283],
-    [0.26, 0.263],
-    [TRAY.outer, 0.229],
-    [TRAY.outer, -0.145],
-    [0.258, -0.172],
-    [0.255, -0.199],
-    [0.23, TRAY.base],
-  ];
   const mats = [
     timber,
     timber,
@@ -322,13 +306,13 @@ export function createTray() {
     dark,
     dark,
   ];
-  for (let k = 1; k < profile.length; k++)
+  for (let k = 1; k < RIM_PROFILE.length; k++)
     group.add(
       band(
-        profile[k - 1][0],
-        profile[k][0],
-        profile[k - 1][1],
-        profile[k][1],
+        RIM_PROFILE[k - 1][0],
+        RIM_PROFILE[k][0],
+        RIM_PROFILE[k - 1][1],
+        RIM_PROFILE[k][1],
         mats[k - 1],
       ),
     );

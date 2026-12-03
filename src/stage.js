@@ -7,7 +7,9 @@ import {
   trayShadowStamp,
 } from "./model.js";
 import { CanvasTable } from "./canvas-table.js";
-import { clamp, insideTray, TRAY } from "./config.js";
+import { clamp, footprint, EDGES, TRAY } from "./config.js";
+
+import { KEY_LIGHT, ShadowMask, shadowCenter, shadowState } from "./shadows.js";
 
 const HOME = { angle: 0.27, pitch: 0.72, zoom: 1 };
 export class Stage {
@@ -78,6 +80,7 @@ export class Stage {
     r.outputColorSpace = THREE.SRGBColorSpace;
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.toneMappingExposure = 0.9;
+    r.localClippingEnabled = true;
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFSoftShadowMap;
     this.scene = new THREE.Scene();
@@ -89,7 +92,7 @@ export class Stage {
     pmrem.dispose();
     this.scene.add(new THREE.HemisphereLight("#fffff4", "#8c9c91", 0.84));
     const light = new THREE.DirectionalLight("#fff7df", 1.65);
-    light.position.set(-3.7, 9, 4.1);
+    light.position.set(...KEY_LIGHT);
     light.castShadow = true;
     light.shadow.mapSize.set(1024, 1024);
     Object.assign(light.shadow.camera, {
@@ -109,6 +112,13 @@ export class Stage {
     this.tray = createTray();
     this.scene.add(this.tray.group);
     this.shadowTexture = shadowStamp();
+    this.shadowPlane = new THREE.PlaneGeometry(1, 1);
+    const outline = footprint(0.001);
+    this.floorClip = outline.map(([x, z], i) => {
+      const [u, v] = outline[(i + 1) % outline.length];
+      const normal = new THREE.Vector3(z - v, 0, u - x).normalize();
+      return new THREE.Plane(normal, -normal.x * x - normal.z * z);
+    });
     const occlusion = new THREE.Mesh(
       new THREE.PlaneGeometry(1, 1),
       new THREE.MeshBasicMaterial({
@@ -134,28 +144,46 @@ export class Stage {
         this.scene.remove(mesh);
       }
       for (const s of this.shadows) {
-        s.material.dispose();
-        s.geometry.dispose();
-        this.scene.remove(s);
+        for (const m of [s.floor, s.desk, s.contact]) {
+          m.material.dispose();
+          this.scene.remove(m);
+        }
+        s.texture.dispose();
       }
-      this.meshes = bodies.map(() => {
+      this.meshes = bodies.map((b) => {
         const g = buildDice(options);
+        g.scale.setScalar(b.side);
         this.scene.add(g);
         return g;
       });
-      this.shadows = bodies.map(() => {
-        const g = new THREE.Mesh(
-          new THREE.PlaneGeometry(1, 1),
+      const plane = (map, clip = null) => {
+        const mesh = new THREE.Mesh(
+          this.shadowPlane,
           new THREE.MeshBasicMaterial({
-            map: this.shadowTexture,
+            map,
             transparent: true,
             depthWrite: false,
+            clippingPlanes: clip,
+            toneMapped: false,
           }),
         );
-        g.rotation.x = -Math.PI / 2;
-        g.renderOrder = 1;
-        this.scene.add(g);
-        return g;
+        mesh.rotation.x = -Math.PI / 2;
+        mesh.renderOrder = 1;
+        this.scene.add(mesh);
+        return mesh;
+      };
+      this.shadows = bodies.map(() => {
+        const mask = new ShadowMask(),
+          texture = new THREE.CanvasTexture(mask.canvas);
+        texture.generateMipmaps = false;
+        texture.minFilter = THREE.LinearFilter;
+        return {
+          mask,
+          texture,
+          floor: plane(texture, this.floorClip),
+          desk: plane(texture),
+          contact: plane(this.shadowTexture),
+        };
       });
     }
     this.sync(bodies, null);
@@ -177,6 +205,7 @@ export class Stage {
       aspect = this.width / this.height;
     const worldWidth = Math.max(8.55, 5.18 * aspect) / zoom;
     const halfH = worldWidth / aspect / 2;
+    this.halfHeight = halfH;
     Object.assign(this.camera, {
       left: -worldWidth / 2,
       right: worldWidth / 2,
@@ -238,7 +267,7 @@ export class Stage {
       const m = new THREE.Matrix4().compose(
         new THREE.Vector3().copy(b.position),
         new THREE.Quaternion().copy(b.quaternion),
-        new THREE.Vector3(1, 1, 1),
+        new THREE.Vector3(b.side, b.side, b.side),
       );
       const ray = this.ray.ray.clone().applyMatrix4(m.clone().invert());
       const p = ray.intersectBox(this.box, new THREE.Vector3());
@@ -275,24 +304,57 @@ export class Stage {
         m.position.copy(b.position);
         m.quaternion.copy(b.quaternion);
         if (held?.index === i) m.position.y += held.height;
-        const groundY = insideTray(b.position.x, b.position.z, TRAY.outer)
-          ? 0
-          : TRAY.base;
-        const lift = Math.max(0, m.position.y - groundY - 0.5),
-          s = this.shadows[i],
-          size = 1.53 + lift * 0.3;
-        s.scale.set(size, size, 1);
-        s.position.set(
-          b.position.x + 0.045 + 0.1 * lift,
-          groundY + 0.009,
-          b.position.z - 0.02 - 0.06 * lift,
-        );
-        s.material.opacity = 0.59 / (1 + lift * 1.5);
+        const s = this.shadows[i],
+          p = m.position;
+        const state = shadowState(p, b.side, this.options.material === "clear");
+        if (
+          s.mask.update(
+            b.quaternion,
+            EDGES[this.options.shape].radius,
+            state.gap,
+          )
+        )
+          s.texture.needsUpdate = true;
+        for (const [mesh, y] of [
+          [s.floor, 0],
+          [s.desk, TRAY.base],
+        ]) {
+          const center = shadowCenter(p, y);
+          mesh.position.set(center.x, y + 0.006, center.z);
+          mesh.scale.set(state.span, state.span, 1);
+          // Opaque dice also cast the directional light's shadow map.
+          mesh.material.opacity =
+            state.opacity * (this.options.material === "clear" ? 1 : 0.68);
+        }
+        s.contact.material.clippingPlanes =
+          state.groundY === 0 ? this.floorClip : null;
+        s.contact.position.set(p.x, state.groundY + 0.009, p.z);
+        s.contact.scale.set(state.contactSpan, state.contactSpan, 1);
+        s.contact.material.opacity = state.contactOpacity;
+        s.contact.visible = state.contactOpacity > 0.01;
       });
     this.draw();
   }
   draw() {
     if (!this.options || !this.width) return;
+    // Leave the chosen zoom and orbit intact. Raise the framing only when a
+    // high-flying die would otherwise disappear through the top of the canvas.
+    const { angle, pitch } = this.view;
+    let shift = 0;
+    for (const [i, b] of this.bodies.entries()) {
+      const y = b.position.y + (this.held?.index === i ? this.held.height : 0);
+      const depth =
+        b.position.x * Math.sin(angle) + b.position.z * Math.cos(angle);
+      const top =
+        (y - 0.09) * Math.cos(pitch) - depth * Math.sin(pitch) + 0.84 * b.side;
+      const lift = Math.max(0, y - b.side / 2 - 0.15);
+      shift = Math.max(shift, Math.min(lift, top - this.halfHeight * 0.88));
+    }
+    if (Math.abs(this.camera.top - this.halfHeight - shift) > 0.00001) {
+      this.camera.top = this.halfHeight + shift;
+      this.camera.bottom = -this.halfHeight + shift;
+      this.camera.updateProjectionMatrix();
+    }
     if (this.renderer) this.renderer.render(this.scene, this.camera);
     else this.software.draw(this.camera, this.options, this.bodies, this.held);
   }

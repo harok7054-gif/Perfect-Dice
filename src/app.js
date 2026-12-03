@@ -5,10 +5,10 @@ import {
   EDGES,
   SURFACES,
   DT,
-  MAX_LIFT,
   SIDE_METERS,
   clamp,
 } from "./config.js";
+import { dragThrow } from "./throw-input.js";
 import { DiceTable } from "./physics.js";
 import { DiceAudio } from "./audio.js";
 import { setupFullscreen } from "./fullscreen.js";
@@ -229,7 +229,7 @@ function roll(args = {}) {
   if (simulation.rolling || $("how").open) return;
   audio.unlock();
   clearPop();
-  if (!simulation.launch({ height: 1 + Math.random() * 0.5, ...args })) return;
+  if (!simulation.launch(args)) return;
   stage.sync(simulation.bodies, null);
   status("굴리는 중", true);
   controls();
@@ -308,8 +308,8 @@ host.addEventListener("pointerdown", (e) => {
     dy: 0,
     dx: 0,
     moved: false,
-    height: 0,
-    held: 0,
+    input: null,
+    pixelsPerLift: stage.pixelsPerLift(),
   };
   host.classList.add("holding");
 });
@@ -338,16 +338,15 @@ host.addEventListener("pointermove", (e) => {
     drag.dy = p.y - drag.start.y;
     drag.moved ||= Math.hypot(drag.dx, drag.dy) > 5;
     if (drag.moved) {
-      drag.height = clamp(
-        0.25 +
-          (Math.max(0, -drag.dy) / Math.max(20, stage.pixelsPerLift())) * 1.24,
-        0.25,
-        MAX_LIFT,
-      );
-      drag.held = Math.max(0, (drag.height - 0.25) * 0.48);
-      stage.sync(simulation.bodies, { index: drag.index, height: drag.held });
+      drag.input = dragThrow(drag.dx, drag.dy, drag.pixelsPerLift);
+      stage.sync(simulation.bodies, {
+        index: drag.index,
+        height: drag.input.held,
+      });
       $("lift-meter").querySelector("span").textContent =
-        "던지기 높이 " + Math.round(drag.height * SIDE_METERS * 1000) + " mm";
+        "던지기 높이 " +
+        Math.round(drag.input.height * SIDE_METERS * 1000) +
+        " mm";
       $("lift-meter").hidden = false;
     }
   }
@@ -368,16 +367,10 @@ function endPointer(e, cancel) {
   $("lift-meter").hidden = true;
   host.classList.remove("holding", "orbiting", "is-die");
   if (d.type === "die" && !cancel) {
-    const travel = stage.throwVector(
-      clamp(d.dx / 30, -5, 5),
-      clamp(d.dy / 62, -2.8, 2.8),
-    );
-    roll({
-      index: d.index,
-      height: d.moved ? d.height : 1 + Math.random() * 0.5,
-      held: d.held,
-      ...travel,
-    });
+    if (d.input) {
+      const { height, held, x, z } = d.input;
+      roll({ index: d.index, height, held, ...stage.throwVector(x, z) });
+    } else roll({ index: d.index });
   } else stage.sync(simulation.bodies, null);
 }
 host.addEventListener("pointerup", (e) => endPointer(e, false));

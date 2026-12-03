@@ -10,11 +10,13 @@ import {
   TRAY,
   PIP_RADIUS,
   pipStyle,
-  insideTray,
+  RIM_PROFILE,
   footprint,
   clamp,
 } from "./config.js";
 import { textureTile } from "./textures.js";
+
+import { KEY_LIGHT, ShadowMask, shadowState, shadowCenter } from "./shadows.js";
 
 const geometryCache = new Map();
 const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
@@ -57,6 +59,7 @@ export class CanvasTable {
     this.patterns = new Map();
     this.backdrop = document.createElement("canvas");
     this.sprites = new WeakMap();
+    this.shadowMasks = new WeakMap();
   }
   resize(w, h, dpr) {
     this.w = w;
@@ -154,12 +157,13 @@ export class CanvasTable {
       }
     });
   }
-  paintBoard(camera, options) {
+  paintBoard(camera, options, top) {
     const ctx = this.ctx,
       w = this.w,
       h = this.h;
-    ctx.setTransform(this.ratio, 0, 0, this.ratio, 0, 0);
-    ctx.clearRect(0, 0, w, h);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+    ctx.setTransform(this.ratio, 0, 0, this.ratio, 0, -top * this.ratio);
     const shadow = this.ring(0.24, -0.25),
       scale = w / (camera.right - camera.left);
     ctx.save();
@@ -170,7 +174,7 @@ export class CanvasTable {
     this.poly(shadow, "#88988a");
     ctx.restore();
     this.band(0.247, -0.18, 0.23, -0.23, "#51382b");
-    this.band(0.269, 0.24, 0.247, -0.18, "#7e4e30", true);
+    this.band(TRAY.outer, RIM_PROFILE[9][1], 0.247, -0.18, "#7e4e30", true);
     const trayFloor = this.ring(0.006, 0.001);
     this.texture(
       options.surface,
@@ -198,12 +202,71 @@ export class CanvasTable {
       ctx.stroke();
       ctx.restore();
     }
-    this.band(0, 0, 0.04, 0.22, "#75533a", true);
-    this.band(0.04, 0.22, 0.075, 0.276, "#aa7e52", true);
-    this.band(0.075, 0.276, 0.16, 0.281, "#ab825a", true);
-    this.band(0.16, 0.281, 0.174, 0.281, "#be9f6a");
-    this.band(0.174, 0.281, 0.237, 0.28, "#a07850", true);
-    this.band(0.237, 0.28, 0.269, 0.24, "#9c6c45", true);
+    const bandColors = [
+      "#75533a",
+      "#75533a",
+      "#94704c",
+      "#aa7e52",
+      "#ab825a",
+      "#be9f6a",
+      "#a07850",
+      "#9c6c45",
+      "#916741",
+    ];
+    for (let k = 1; k <= bandColors.length; k++) {
+      const [inner, y0] = RIM_PROFILE[k - 1],
+        [outer, y1] = RIM_PROFILE[k];
+      this.band(inner, y0, outer, y1, bandColors[k - 1], k !== 6);
+    }
+  }
+  drawShadow(body, p, options) {
+    const ctx = this.ctx;
+    let mask = this.shadowMasks.get(body);
+    if (!mask) {
+      mask = new ShadowMask();
+      this.shadowMasks.set(body, mask);
+    }
+    const state = shadowState(p, body.side, options.material === "clear");
+    mask.update(body.quaternion, EDGES[options.shape].radius, state.gap);
+    const clip = (desk) => {
+      this.path(desk ? this.trayOutside : this.trayFloor);
+      if (desk) ctx.rect(0, 0, this.w, this.h);
+      ctx.clip(desk ? "evenodd" : "nonzero");
+    };
+    const plane = (x, y, z, span) => {
+      const p0 = this.xyz(x - span / 2, y, z - span / 2);
+      const u = this.xyz(x + span / 2, y, z - span / 2),
+        v = this.xyz(x - span / 2, y, z + span / 2);
+      ctx.transform(
+        u[0] - p0[0],
+        u[1] - p0[1],
+        v[0] - p0[0],
+        v[1] - p0[1],
+        p0[0],
+        p0[1],
+      );
+    };
+    for (const y of [TRAY.base, 0]) {
+      const c = shadowCenter(p, y);
+      ctx.save();
+      clip(y !== 0);
+      plane(c.x, y, c.z, state.span);
+      ctx.globalAlpha = state.opacity;
+      ctx.drawImage(mask.canvas, 0, 0, 1, 1);
+      ctx.restore();
+    }
+    if (state.contactOpacity < 0.01) return;
+    ctx.save();
+    clip(state.groundY !== 0);
+    plane(p.x, state.groundY, p.z, state.contactSpan);
+    const g = ctx.createRadialGradient(0.5, 0.5, 0.01, 0.5, 0.5, 0.5);
+    g.addColorStop(0, "rgba(13,26,22,.76)");
+    g.addColorStop(0.42, "rgba(16,30,26,.48)");
+    g.addColorStop(1, "rgba(24,35,28,0)");
+    ctx.globalAlpha = state.contactOpacity;
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 1, 1);
+    ctx.restore();
   }
   draw(camera, options, bodies, held) {
     this.camera = camera;
@@ -217,52 +280,38 @@ export class CanvasTable {
       camera.position.y,
       camera.position.z,
     ].join("/");
+    const scale = this.w / (camera.right - camera.left);
+    const frameShift = (camera.top + camera.bottom) * 0.5 * scale;
     if (this.boardKey !== key) {
+      // Cache the entire tray. Following a high throw just translates this
+      // image, including parts that are outside the initial viewport at 2×.
+      const bounds = [
+        ...this.ring(TRAY.outer, TRAY.wall),
+        ...this.ring(TRAY.outer, TRAY.base),
+      ].map((p) => p[1]);
+      const top = Math.floor(Math.min(...bounds) - scale * 0.65);
+      const bottom = Math.ceil(Math.max(...bounds) + scale * 0.65);
+      this.backdrop.height = Math.ceil((bottom - top) * this.ratio);
       this.ctx = this.backdrop.getContext("2d");
       try {
-        this.paintBoard(camera, options);
+        this.paintBoard(camera, options, top);
       } finally {
         this.ctx = ctx;
       }
       this.boardKey = key;
-      this.trayFloor = this.ring(0.006, 0.001);
+      this.boardTop = top - frameShift;
     }
+    this.trayFloor = this.ring(0.001, 0);
+    this.trayOutside = this.ring(TRAY.outer, TRAY.base);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-    ctx.drawImage(this.backdrop, 0, 0);
+    ctx.drawImage(this.backdrop, 0, (this.boardTop + frameShift) * this.ratio);
     ctx.setTransform(this.ratio, 0, 0, this.ratio, 0, 0);
-    const scale = this.w / (camera.right - camera.left),
-      trayFloor = this.trayFloor;
     const ordered = bodies
       .map((b, i) => {
         const p = new Vector3().copy(b.position);
         if (held?.index === i) p.y += held.height;
-        const inside = insideTray(p.x, p.z, TRAY.outer);
-        const groundY = inside ? 0 : TRAY.base;
-        const lift = Math.max(0, p.y - groundY - 0.5),
-          shadowCenter = this.xyz(
-            p.x + 0.065 + lift * 0.1,
-            groundY + 0.01,
-            p.z + 0.06 + lift * 0.06,
-          );
-        ctx.save();
-        if (inside) {
-          this.path(trayFloor);
-          ctx.clip();
-        }
-        ctx.translate(...shadowCenter.slice(0, 2));
-        ctx.scale(
-          1,
-          Math.sin(Math.asin(camera.position.clone().normalize().y)) * 0.92,
-        );
-        const radius = scale * (0.78 + lift * 0.12),
-          g = ctx.createRadialGradient(0, 0, 0.05 * radius, 0, 0, radius);
-        g.addColorStop(0, "rgba(5,23,19," + 0.55 / (1 + lift) + ")");
-        g.addColorStop(0.55, "rgba(6,27,21," + 0.24 / (1 + lift) + ")");
-        g.addColorStop(1, "rgba(4,22,19,0)");
-        ctx.fillStyle = g;
-        ctx.fillRect(-radius, -radius, radius * 2, radius * 2);
-        ctx.restore();
+        this.drawShadow(b, p, options);
         return { body: b, p, depth: this.point(p)[2] };
       })
       .sort((a, b) => b.depth - a.depth);
@@ -283,7 +332,7 @@ export class CanvasTable {
       }
       const q = body.quaternion,
         pos = this.point(p),
-        size = Math.ceil(scale * 1.95 + 4),
+        size = Math.ceil(scale * body.side * 1.95 + 4),
         pixels = Math.ceil(size * this.ratio);
       if (
         sprite.appearance !== appearance ||
@@ -310,7 +359,7 @@ export class CanvasTable {
         );
         this.ctx = layer;
         try {
-          this.die(options, p, new Quaternion().copy(q));
+          this.die(options, p, new Quaternion().copy(q), body.side);
         } finally {
           this.ctx = ctx;
         }
@@ -326,14 +375,16 @@ export class CanvasTable {
       );
     });
   }
-  die(options, center, q) {
+  die(options, center, q, side) {
     const ctx = this.ctx,
       camDir = this.camera.getWorldDirection(new Vector3()).negate(),
       base = color(options.color);
-    const light = new Vector3(-0.44, 0.82, 0.38).normalize(),
+    const light = new Vector3(...KEY_LIGHT).normalize(),
       shine = light.clone().add(camDir).normalize();
     const project = (local) =>
-      this.point(local.clone().applyQuaternion(q).add(center));
+      this.point(
+        local.clone().multiplyScalar(side).applyQuaternion(q).add(center),
+      );
     const type = options.material,
       a = 0.5 - EDGES[options.shape].radius;
     const shade = (normal) => {

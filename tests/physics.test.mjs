@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Quaternion, Vec3 } from "cannon-es";
+import { defaultHeight, dragThrow } from "../src/throw-input.js";
 import { DiceTable, makeLaunch, topFace } from "../src/physics.js";
 import {
   DEFAULTS,
@@ -13,6 +14,7 @@ import {
   GRAVITY,
   DT,
   dieMass,
+  dieSide,
   insideTray,
   MAX_LIFT,
   COLORS,
@@ -57,7 +59,7 @@ test("higher drag gives the expected free-flight apex in the actual integrator",
       peak = Math.max(peak, b.position.y);
     }
     assert.ok(
-      Math.abs(peak - start - h) < 0.095,
+      Math.abs(peak - start - h) < DT * makeLaunch(h).vy * 0.65 + h * 0.015,
       "apex error exceeds integration tolerance",
     );
   }
@@ -65,18 +67,19 @@ test("higher drag gives the expected free-flight apex in the actual integrator",
 function drop(surface, material) {
   const t = new DiceTable({ ...DEFAULTS, count: 1, surface, material });
   const b = t.bodies[0];
-  b.position.set(0, 2.5, 0);
+  const half = b.side / 2;
+  b.position.set(0, half + 2, 0);
   b.quaternion.set(0, 0, 0, 1);
   b.wakeUp();
   t.rolling = true;
   let reachedFloor = false,
-    peak = 0.5;
+    peak = half;
   for (let i = 0; i < 240; i++) {
     t.step();
-    if (b.position.y < 0.54) reachedFloor = true;
+    if (b.position.y < half + 0.04) reachedFloor = true;
     if (reachedFloor) peak = Math.max(peak, b.position.y);
   }
-  return peak - 0.5;
+  return peak - half;
 }
 test("steel and clear plastic rebound higher on hard granite than on felt", () => {
   for (const m of ["clear", "steel"])
@@ -86,7 +89,7 @@ test("more resistive surfaces shorten a flat, non-tumbling slide", () => {
   function travel(surface) {
     const t = new DiceTable({ ...DEFAULTS, count: 1, surface });
     const b = t.bodies[0];
-    b.position.set(-1, 0.5, 0);
+    b.position.set(-1, b.side / 2, 0);
     b.quaternion.set(0, 0, 0, 1);
     b.wakeUp();
     b.velocity.set(3.3, 0, 0);
@@ -118,7 +121,7 @@ test("180 physical configurations settle, score their actual faces or reject the
             rng,
           );
           table.launch({
-            height: 0.65 + 1.6 * rng(),
+            height: 0.65 + (MAX_LIFT - 0.65) * rng(),
             x: (rng() - 0.5) * 9,
             z: (rng() - 0.5) * 8,
           });
@@ -142,7 +145,9 @@ test("180 physical configurations settle, score their actual faces or reject the
         }
   assert.equal(cases, 180);
   assert.equal(seen.size, 6);
-  assert.deepEqual([...impacts].sort(), ["desk", "dice", "floor", "wall"]);
+  // An ordinary throw may stay in the tray. The outward-flick test exercises
+  // the desk impact through the public launch path.
+  for (const kind of ["dice", "floor", "wall"]) assert.ok(impacts.has(kind));
 });
 test("hard-surface multi-die regression, repeated throw and mid-roll reset", () => {
   const options = {
@@ -181,7 +186,8 @@ test("clicking one die applies the initial impulse only to that die", () => {
 test("a slow rail strike settles without a second launch impulse", () => {
   const t = new DiceTable({ ...DEFAULTS, surface: "granite" });
   const b = t.bodies[0];
-  b.position.set(TRAY.x - 0.505, 0.501, 0);
+  const half = b.side / 2;
+  b.position.set(TRAY.x - half - 0.005, half + 0.001, 0);
   b.quaternion.set(0, 0, 0, 1);
   b.velocity.set(3, 0, 0);
   b.wakeUp();
@@ -195,7 +201,7 @@ test("a slow rail strike settles without a second launch impulse", () => {
     peak = Math.max(peak, b.position.y);
   });
   assert.ok(hitRail);
-  assert.ok(peak < 0.58);
+  assert.ok(peak < half + 0.08);
   assert.deepEqual(result, [1]);
 });
 
@@ -204,9 +210,14 @@ test("a legal outward drag can clear the rim; the next throw respawns the full s
   const contacts = new Set();
   const t = new DiceTable(opts, (e) => contacts.add(e.kind), seeded(1));
   const b = t.bodies[1];
-  b.position.set(TRAY.x - 0.56, 0.501, 0);
+  b.position.set(TRAY.x - b.side / 2 - 0.025, b.side / 2 + 0.001, 0);
   b.quaternion.set(0, 0, 0, 1);
-  t.launch({ index: 1, height: MAX_LIFT, held: 0.95, x: 5 });
+  t.launch({
+    index: 1,
+    height: MAX_LIFT,
+    held: (MAX_LIFT - 0.32) * 0.43,
+    x: 6.5,
+  });
   assert.equal(finish(t), null);
   assert.equal(t.invalidReason, "out");
   assert.ok(contacts.has("desk"));
@@ -230,7 +241,7 @@ test("bounded throw energy and infrequent exits on repeated default button rolls
   for (let group = 0; group < 80; group++) {
     const t = new DiceTable(DEFAULTS, () => {}, rng);
     for (let attempt = 0; attempt < 5; attempt++) {
-      t.launch({ height: 1 + rng() * 0.5 });
+      t.launch();
       finish(t);
       if (t.invalidReason === "out") outs++;
       if (t.invalidReason === "cocked") cocked++;
@@ -257,4 +268,39 @@ test("each body color has distinct enamel with at least 6:1 nominal contrast", (
     assert.ok((a + 0.05) / (b + 0.05) >= 6, hex);
     assert.ok(Math.abs(lum(pip) - lum(rim)) > 0.65);
   }
+});
+
+test("count changes the collision hull, mass, initial height and inertia together", () => {
+  const one = new DiceTable(DEFAULTS);
+  const base = one.bodies[0];
+  for (const count of [1, 2, 3]) {
+    const table = new DiceTable({ ...DEFAULTS, count });
+    const side = dieSide(count);
+    assert.ok(side >= 0.78 && side < 1);
+    if (count > 1) assert.ok(side < dieSide(count - 1));
+    for (const b of table.bodies) {
+      assert.equal(b.side, side);
+      assert.ok(Math.abs(b.position.y - side / 2) < 0.002);
+      const farthest = Math.max(...b.shapes[0].vertices.map((p) => p.x));
+      assert.ok(Math.abs(farthest - side / 2) < 1e-8);
+      assert.ok(Math.abs(b.mass / base.mass - (side / base.side) ** 3) < 1e-8);
+      assert.ok(
+        Math.abs(b.inertia.x / base.inertia.x - (side / base.side) ** 5) < 1e-8,
+      );
+    }
+  }
+});
+test("tap, button and swipe heights use the new range and stronger vertical response", () => {
+  assert.equal(
+    defaultHeight(() => 0),
+    2.65,
+  );
+  assert.ok(Math.abs(defaultHeight(() => 1) - 3.6) < 1e-12);
+  assert.ok(dragThrow(0, -45, 45).height > 2.25);
+  assert.equal(dragThrow(62, -300, 45).height, MAX_LIFT);
+  const swipe = dragThrow(21, -30, 45);
+  assert.ok(swipe.x > 0.8 && swipe.z < 0 && swipe.held < swipe.height);
+  const t = new DiceTable(DEFAULTS, () => {}, seeded(42));
+  t.launch();
+  assert.ok(t.bodies[0].velocity.y >= Math.sqrt(2 * GRAVITY * 2.65));
 });

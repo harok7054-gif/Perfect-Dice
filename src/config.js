@@ -18,7 +18,7 @@ export const COLORS = [
   { hex: "#f5df4d", label: "레몬", pip: "#25192c", rim: "#fffbe4" },
   { hex: "#86ced2", label: "아쿠아", pip: "#102332", rim: "#edfffa" },
 ];
-export const PIP_RADIUS = 0.086;
+export const PIP_RADIUS = 0.088;
 export const pipStyle = (color) => COLORS.find((c) => c.hex === color);
 export const EDGES = {
   crisp: { label: "각진", radius: 0.035 },
@@ -36,14 +36,33 @@ export const TRAY = {
   x: 3.43,
   z: 2.39,
   cut: 0.87,
-  wall: 0.286,
+  wall: 0.325,
   outer: 0.273,
   base: -0.226,
 };
+// Cross-section of the walnut rim. The two renderers share its upper profile with the collider.
+export const RIM_PROFILE = [
+  [0, -0.008],
+  [0.014, TRAY.wall * 0.07],
+  [0.035, TRAY.wall * 0.75],
+  [0.054, TRAY.wall * 0.916],
+  [0.08, TRAY.wall * 0.99],
+  [0.155, TRAY.wall],
+  [0.168, TRAY.wall],
+  [0.23, TRAY.wall * 0.99],
+  [0.26, TRAY.wall * 0.92],
+  [TRAY.outer, TRAY.wall * 0.8],
+  [TRAY.outer, -0.145],
+  [0.258, -0.172],
+  [0.255, -0.199],
+  [0.23, TRAY.base],
+];
+// Scene units per side. One scene unit is 16 mm.
+export const dieSide = (count) => [0.9, 0.84, 0.78][count - 1];
 export const SIDE_METERS = 0.016;
 export const GRAVITY = (9.81 / SIDE_METERS) * 0.25 ** 2;
 export const DT = 1 / 120;
-export const MAX_LIFT = 2.25;
+export const MAX_LIFT = 4.5;
 
 // Each measured quantity would depend on the exact finish and pad thickness.
 // These pairs are tunable representative coefficients [restitution, friction].
@@ -87,7 +106,7 @@ export function contactPair(material, surface) {
   const [restitution, friction] = PAIRS[material][surface];
   return { restitution, friction };
 }
-export function dieMass(material, shape) {
+export function dieMass(material, shape, side = dieSide(1)) {
   const r = EDGES[shape].radius,
     core = 1 - 2 * r;
   const volume =
@@ -95,7 +114,7 @@ export function dieMass(material, shape) {
     6 * core ** 2 * r +
     3 * Math.PI * core * r * r +
     (4 * Math.PI * r ** 3) / 3;
-  return volume * SIDE_METERS ** 3 * MATERIALS[material].density;
+  return volume * (side * SIDE_METERS) ** 3 * MATERIALS[material].density;
 }
 // World is Y-up. Opposite faces always sum to seven.
 export const FACES = [
