@@ -4,6 +4,16 @@
 
 **[다이스 스튜디오 열기](https://perfect-dice.jk-park-3802.chatgpt.site/) · [요트 다이스 바로 열기](https://perfect-dice.jk-park-3802.chatgpt.site/#yacht)** · 웹 버전은 소유자 계정으로 로그인해 열 수 있습니다. 다운로드한 HTML은 로그인 없이 실행됩니다.
 
+## 최신 파일 · v1.3.0
+
+| 목적 | 열 파일 | 사용 방법 |
+| --- | --- | --- |
+| 앱만 실행 | [실행용 HTML](dist/index.html) | GitHub에서 파일을 열고 오른쪽 위 **Download raw file** 버튼으로 저장한 뒤 브라우저로 엽니다. 스튜디오와 요트 다이스가 모두 들어 있습니다. |
+| 전체 소스 받기 | [최신 소스 ZIP](https://github.com/harok7054-gif/Perfect-Dice/archive/refs/heads/main.zip) | 압축을 풀면 실행 파일, 편집용 소스, 테스트, 설명서를 함께 볼 수 있습니다. |
+| 이전 버전 찾기 | [버전별 업데이트 내역](CHANGELOG.md) | 각 버전의 변경 사항과 당시 HTML·소스로 이동할 수 있습니다. |
+| 화면·동작 편집 | [화면 템플릿](src/index.html) · [스타일](src/style.css) · [소스 폴더](src/) | 수정 후 `npm run build`를 실행하면 글꼴·스타일·JavaScript를 합친 `dist/index.html`이 생성됩니다. |
+| 배포·검증 | [배포 폴더](dist/) · [빌드 도구](tools/build.mjs) · [테스트](tests/) | 웹 호스팅에는 `dist/` 전체를 사용합니다. 빌드 뒤 `npm test`로 물리·게임 규칙·오프라인 동작을 검사합니다. |
+
 ## 바로 실행하기
 
 | 환경 | 실행 방법 |
