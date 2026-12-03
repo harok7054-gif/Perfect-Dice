@@ -1,4 +1,5 @@
-import { COLORS, EDGES, MATERIALS, PIPS, DT } from "./config.js";
+import { COLORS, EDGES, MATERIALS, DT } from "./config.js";
+import { rackSlot, YACHT_RACK } from "./yacht-geometry.js";
 import { Stage } from "./stage.js";
 import {
   CupThrow,
@@ -15,8 +16,6 @@ import {
 } from "./yacht-rules.js";
 
 const $ = (id) => document.getElementById(id);
-const icon = (id) =>
-  '<svg class="icon" aria-hidden="true"><use href="#i-' + id + '"/></svg>';
 export function setupYacht({
   audio,
   readStudio,
@@ -30,6 +29,7 @@ export function setupYacht({
     match,
     selected = null,
     animation = 0,
+    rackAnimation = 0,
     lastTime = 0,
     carry = 0;
   let cpuTimer = 0,
@@ -46,6 +46,7 @@ export function setupYacht({
   const handButtons = Array.from({ length: 5 }, (_, i) => {
     const b = document.createElement("button");
     b.type = "button";
+    b.className = "y-slot";
     b.onclick = () => toggle(i);
     $("y-hand").append(b);
     return b;
@@ -93,41 +94,87 @@ export function setupYacht({
     stage.setCup(cup.cup, false);
     stage.sync(cup.view, null);
   }
+  function stopRackMotion() {
+    cancelAnimationFrame(rackAnimation);
+    rackAnimation = 0;
+  }
+  function placeHeld(held) {
+    const origins = (stage.bodies ?? cup.view).map((v) => ({
+      p: v.position.clone(),
+      q: v.quaternion.clone(),
+      racked: v.racked,
+    }));
+    stopRackMotion();
+    cup.showHeld(held);
+    const moving = origins.map(
+      (v, i) => v.p.distanceSquared(cup.view[i].position) > 0.00001,
+    );
+    if (
+      !moving.some(Boolean) ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      draw();
+      return;
+    }
+    const views = cup.view.map((v) => ({
+      ...v,
+      position: v.position.clone(),
+      quaternion: v.quaternion.clone(),
+    }));
+    const start = performance.now();
+    const lift = (now) => {
+      const u = Math.min(1, (now - start) / 195),
+        t = u * u * (3 - 2 * u);
+      if (u >= 1) {
+        rackAnimation = 0;
+        draw();
+        return;
+      }
+      moving.forEach((moves, i) => {
+        if (!moves) return;
+        const v = views[i],
+          end = cup.view[i],
+          begin = origins[i];
+        begin.p.lerp(end.position, t, v.position);
+        v.position.y += 0.42 * Math.sin(Math.PI * t);
+        begin.q.slerp(end.quaternion, t, v.quaternion);
+        v.racked = t < 0.2 ? begin.racked : t > 0.85 && end.racked;
+      });
+      stage.sync(views, null);
+      rackAnimation = requestAnimationFrame(lift);
+    };
+    rackAnimation = requestAnimationFrame(lift);
+  }
   function toggle(i) {
     if (active && !match.computer && match.toggle(i)) {
-      cup.showHeld(match.held);
-      draw();
+      placeHeld(match.held);
       render();
     }
   }
-  function faceHtml(value, held) {
-    const pip = value
-      ? PIPS[value]
-          .map(
-            ([x, y]) =>
-              '<i style="left:' +
-              (50 + x * 27) +
-              "%;top:" +
-              (50 + y * 27) +
-              '%"></i>',
-          )
-          .join("")
-      : "";
-    return (
-      '<span aria-hidden="true" class="y-face' +
-      (value ? "" : " empty") +
-      '">' +
-      pip +
-      "</span>" +
-      (held
-        ? '<svg class="icon y-lock" aria-hidden="true"><use href="#i-hold"/></svg>'
-        : "")
-    );
+  function alignSlots() {
+    if (!active || !stage || !options) return;
+    handButtons.forEach((b, i) => {
+      const p = rackSlot(i);
+      const y = p.y + options.side * 0.55;
+      const [x, z] = stage.projectToHost(p.x, y, p.z);
+      const [edge] = stage.projectToHost(p.x + YACHT_RACK.width / 2, y, p.z);
+      const [, front] = stage.projectToHost(p.x, y, p.z + YACHT_RACK.depth / 2);
+      b.style.left = x * 100 + "%";
+      b.style.top = z * 100 + "%";
+      b.style.width = Math.abs(edge - x) * 200 + "%";
+      b.style.height = Math.abs(front - z) * 200 + "%";
+    });
   }
+  new ResizeObserver(() => {
+    if (active) requestAnimationFrame(alignSlots);
+  }).observe(host);
   function render() {
     const m = match,
       userChoice = m.phase === "choose" && !m.computer;
     $("y-round").textContent = m.round;
+    $("y-left").textContent =
+      (m.done ? 0 : 3 - m.rolls - (m.phase === "rolling" ? 1 : 0)) + "회 남음";
+    $("y-score-table").dataset.player = m.done ? "" : String(m.player);
     const tours = m.sheets.map(totals);
     const faces = m.phase === "choose" ? scoreHand(m.values) : null;
     for (let p = 0; p < 2; p++) {
@@ -171,7 +218,11 @@ export function setupYacht({
             ? m.values[i]
             : cup.resolved[i]
           : m.values[i];
-      b.innerHTML = faceHtml(value, isHeld);
+      b.title =
+        String(i + 1) +
+        "번" +
+        (value ? " · " + value + "눈" : "") +
+        (isHeld ? " · 보관 해제" : " · 보관");
       b.disabled = !(userChoice && m.rolls < 3);
       b.setAttribute("aria-pressed", String(isHeld));
       b.setAttribute(
@@ -198,7 +249,7 @@ export function setupYacht({
           ? "다시 던지기"
           : m.rolls
             ? "남은 " + (5 - heldCount) + "개 던지기"
-            : "컵 던지기";
+            : "컵 흔들어 던지기";
     let status;
     if (m.done)
       status =
@@ -213,22 +264,26 @@ export function setupYacht({
     else if (m.phase === "rolling")
       status = cup.recoveries
         ? "판독되지 않은 주사위만 다시 던집니다."
-        : cupPhase === "gather"
-          ? "컵에 담아 흔드는 중…"
-          : "트레이에서 굴리는 중…";
+        : ({
+            loading: "남은 주사위를 컵에 담고 있습니다.",
+            shaking: "컵 안에서 주사위가 섞이고 있습니다.",
+            pouring: "컵을 기울여 주사위를 쏟습니다.",
+            settling: "주사위가 멈추기를 기다리는 중입니다.",
+          }[cupPhase] ?? "컵을 준비합니다.");
     else if (m.phase === "retry")
       status = "주사위가 걸리거나 나갔습니다. 같은 투척을 다시 하세요.";
     else if (m.computer)
       status = m.rolls
         ? "컴퓨터가 보관할 눈과 점수를 고릅니다."
         : "컴퓨터가 컵을 준비합니다.";
-    else if (!m.rolls) status = (notice ? notice + " · " : "") + "첫 번째 투척";
+    else if (!m.rolls)
+      status =
+        (notice ? notice + " · " : "") + "컵을 눌러 첫 투척을 시작하세요.";
     else if (m.rolls === 3)
       status = "3회 투척 완료 · 점수표에서 기록할 칸을 고르세요.";
     else if (heldCount === 5)
       status = "모두 보관 중 · 점수를 기록하거나 보관을 해제하세요.";
-    else
-      status = m.rolls + " / 3회 투척 · 주사위를 보관하거나 점수를 기록하세요.";
+    else status = "주사위를 눌러 보관하거나 점수 칸을 고르세요.";
     if ($("y-message").textContent !== status)
       $("y-message").textContent = status;
     const record = $("y-record");
@@ -245,6 +300,8 @@ export function setupYacht({
       );
   }
   function pause() {
+    stopRackMotion();
+    audio.pauseEffects();
     if (animation) cancelAnimationFrame(animation);
     animation = 0;
     clearTimeout(cpuTimer);
@@ -265,8 +322,7 @@ export function setupYacht({
       const choice = computerChoice(match);
       if (choice.hold) {
         match.held = choice.hold;
-        cup.showHeld(choice.hold);
-        draw();
+        placeHeld(choice.hold);
         render();
         cpuTimer = setTimeout(() => {
           cpuTimer = 0;
@@ -286,7 +342,8 @@ export function setupYacht({
       result = cup.advance();
       carry -= DT;
     }
-    const label = cup.released ? "roll" : "gather";
+    const label = cup.phase;
+    audio.roll(result ? null : cup.rollingSound());
     if (label !== cupPhase || previous !== cup.recoveries) {
       cupPhase = label;
       render();
@@ -304,6 +361,7 @@ export function setupYacht({
   }
   function resume() {
     if (isPaused() || !match) return;
+    if (match.phase !== "rolling") draw();
     if (match.phase === "rolling" && !animation) {
       carry = 0;
       lastTime = performance.now();
@@ -314,11 +372,12 @@ export function setupYacht({
     if (isPaused()) return;
     const ids = match.startRoll();
     if (!ids) return;
+    stopRackMotion();
     audio.unlock();
     notice = "";
     selected = null;
-    cupPhase = "gather";
     cup.begin(ids);
+    cupPhase = cup.phase;
     draw();
     render();
     resume();
@@ -327,6 +386,7 @@ export function setupYacht({
     const byHuman = !match.computer;
     const who = match.names[match.player];
     if (!match.record(slot)) return;
+    stopRackMotion();
     notice =
       who +
       " · " +
@@ -344,7 +404,7 @@ export function setupYacht({
     render();
     queueCPU();
     if (byHuman && window.matchMedia("(max-width:690px)").matches)
-      $("y-turn").scrollIntoView({ block: "center" });
+      $("y-turn").scrollIntoView({ block: "start" });
   }
   function start(mode) {
     pause();
@@ -359,18 +419,9 @@ export function setupYacht({
   function buildTable() {
     cup = new CupThrow(options, (e) => audio.impact(e));
     stage.configure(options, cup.view);
-    stage.view.angle = 0.09;
-    stage.view.pitch = 0.93;
-    stage.zoom(0.77);
+    stage.resize();
+    alignSlots();
     const color = COLORS.find((c) => c.hex === options.color);
-    screen.dataset.material = options.material;
-    screen.style.setProperty("--die-color", options.color);
-    screen.style.setProperty("--die-ink", color.pip);
-    screen.style.setProperty("--die-ring", color.rim);
-    screen.style.setProperty(
-      "--die-radius",
-      { crisp: "2px", soft: "6px", round: "9px" }[options.shape],
-    );
     $("y-color-chip").style.backgroundColor = color.hex;
     $("y-dice-style").textContent =
       MATERIALS[options.material].label +
@@ -413,6 +464,7 @@ export function setupYacht({
       render();
       resume();
     }
+    alignSlots();
     window.scrollTo(0, 0);
     $("y-heading").focus({ preventScroll: true });
   }
@@ -516,6 +568,7 @@ export function setupYacht({
   });
   host.addEventListener("pointerdown", (e) => {
     if (
+      e.target.closest("button") ||
       e.button !== 0 ||
       isPaused() ||
       match.done ||

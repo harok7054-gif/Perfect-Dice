@@ -20,7 +20,6 @@
 <symbol id="i-new-window" viewBox="0 0 24 24"><path d="M13 4h7v7m0-7-9 9M10 6H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></symbol>
 <symbol id="i-yacht" viewBox="0 0 24 24"><path d="M12.4 2.1v13H4.5l7.9-12.2Zm2 3.4 5.7 9.6h-5.7V5.5ZM3 17.8h18l-3 3H6l-3-3Z"/></symbol>
 <symbol id="i-cup" viewBox="0 0 24 24"><ellipse cx="12" cy="5.8" rx="7.2" ry="2.7"/><path d="m4.9 6.2 1.6 12.9c.6 2.5 10.4 2.5 11 0l1.6-12.9M7 17c1.4 1.5 8.6 1.5 10 0"/></symbol>
-<symbol id="i-hold" viewBox="0 0 24 24"><rect x="5.5" y="10" width="13" height="10.5" rx="2"/><path d="M8.5 10V7a3.5 3.5 0 0 1 7 0v3"/></symbol>
 <symbol id="i-back" viewBox="0 0 24 24"><path d="m11 5-7 7 7 7M5 12h15"/></symbol>
 <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
 <symbol id="i-collapse" viewBox="0 0 24 24"><path d="M9 4v5H4m11-5v5h5m0 6h-5v5M4 15h5v5"/></symbol>
@@ -65,21 +64,103 @@
 </aside></div>
 </main>
 <main id="yacht-screen" class="y-page" hidden>
-<div class="y-titlebar"><div><button class="y-back" id="y-back"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>다이스 스튜디오</button><h1 tabindex="-1" id="y-heading">Yacht <em>Dice</em></h1></div>
-<div class="y-modes" role="group" aria-label="요트 대전 방식"><button data-y-mode="cpu" aria-pressed="true">컴퓨터 대전</button><button data-y-mode="local" aria-pressed="false">두 사람 대전</button></div></div>
-<div class="y-layout"><section class="y-play" aria-label="요트 다이스 테이블">
-<div class="y-board-head"><span class="y-board-name"><svg class="icon" aria-hidden="true"><use href="#i-yacht"/></svg>요트 테이블</span><span class="y-round">라운드 <strong id="y-round">1</strong> / 12</span></div>
-<div class="y-rack"><div class="y-rack-head"><strong>보관할 주사위</strong><span id="y-held">0 / 5 보관</span></div><div id="y-hand" class="y-hand" role="group" aria-label="던진 주사위 보관 또는 해제"></div></div>
-<div id="y-stage" class="y-stage" role="region" tabindex="0" aria-label="요트 3D 트레이. 컵을 밀어 던지거나 주사위를 눌러 보관"></div>
-<div class="y-action"><div><strong id="y-turn">나의 차례</strong><p id="y-message" role="status" aria-live="polite"></p></div><button class="y-roll" id="y-roll"><svg class="icon" aria-hidden="true"><use href="#i-cup"/></svg><span>컵 던지기</span></button></div>
-<div class="y-table-foot"><span class="y-finish-label"><i id="y-color-chip"></i><span id="y-dice-style"></span></span><span class="y-foot-links"><button class="y-underlink" id="y-score-jump">점수표 보기</button><button class="y-underlink" id="y-guide">게임 방법</button></span></div>
-</section><section class="y-sheet" aria-labelledby="y-score-heading"><header class="y-sheet-head"><h2 id="y-score-heading" tabindex="-1">점수표</h2><button class="y-underlink" id="y-new">새 경기</button></header>
-<table id="y-score-table"><thead><tr><th scope="col">항목</th><th scope="col" id="y-p0">나</th><th scope="col" id="y-p1">컴퓨터</th></tr></thead><tbody id="y-rows"></tbody><tfoot><tr><th scope="row">총점</th><td id="y-t0">0</td><td id="y-t1">0</td></tr></tfoot></table>
-<button id="y-record" class="y-record" disabled>기록할 칸을 선택하세요</button></section></div>
+  <header class="y-titlebar">
+    <div class="y-game-title">
+      <button
+        class="y-back"
+        id="y-back"
+        aria-label="다이스 스튜디오로 돌아가기"
+        title="다이스 스튜디오로 돌아가기"
+      >
+        <svg class="icon" aria-hidden="true"><use href="#i-back" /></svg>
+      </button>
+      <h1 tabindex="-1" id="y-heading">Yacht <em>Dice</em></h1>
+    </div>
+    <div class="y-modes" role="group" aria-label="요트 대전 방식">
+      <button data-y-mode="cpu" aria-pressed="true">컴퓨터 대전</button
+      ><button data-y-mode="local" aria-pressed="false">두 사람 대전</button>
+    </div>
+  </header>
+  <div class="y-layout">
+    <section class="y-play" aria-label="요트 다이스 테이블">
+      <div class="y-board-head">
+        <span class="y-board-name"
+          ><svg class="icon" aria-hidden="true"><use href="#i-yacht" /></svg
+          ><strong id="y-turn">나의 차례</strong></span
+        ><span class="y-throws"
+          ><svg class="icon" aria-hidden="true"><use href="#i-roll" /></svg
+          ><span id="y-left">3회 남음</span></span
+        >
+      </div>
+      <div
+        id="y-stage"
+        class="y-stage"
+        role="region"
+        tabindex="0"
+        aria-label="요트 3D 트레이. 컵을 밀어 던지고 주사위를 눌러 보관"
+      >
+        <div
+          id="y-hand"
+          class="y-hand"
+          role="group"
+          aria-label="트레이 위쪽의 주사위 보관 슬롯"
+        ></div>
+      </div>
+      <div class="y-action">
+        <div class="y-feedback">
+          <span id="y-held">0 / 5 보관</span>
+          <p id="y-message" role="status" aria-live="polite"></p>
+        </div>
+        <button class="y-roll" id="y-roll">
+          <svg class="icon" aria-hidden="true"><use href="#i-cup" /></svg
+          ><span>컵 흔들어 던지기</span>
+        </button>
+      </div>
+      <div class="y-table-foot">
+        <span class="y-finish-label"
+          ><i id="y-color-chip"></i><span id="y-dice-style"></span></span
+        ><span class="y-foot-links"
+          ><button class="y-underlink" id="y-score-jump">점수표 보기</button
+          ><button class="y-underlink" id="y-guide">게임 방법</button></span
+        >
+      </div>
+    </section>
+    <section class="y-sheet" aria-labelledby="y-score-heading">
+      <header class="y-sheet-head">
+        <div>
+          <span class="y-round"
+            >라운드 <strong id="y-round">1</strong> / 12</span
+          >
+          <h2 id="y-score-heading" tabindex="-1">점수표</h2>
+        </div>
+        <button class="y-underlink" id="y-new">새 경기</button>
+      </header>
+      <table id="y-score-table">
+        <thead>
+          <tr>
+            <th scope="col">항목</th>
+            <th scope="col" id="y-p0">나</th>
+            <th scope="col" id="y-p1">컴퓨터</th>
+          </tr>
+        </thead>
+        <tbody id="y-rows"></tbody>
+        <tfoot>
+          <tr>
+            <th scope="row">총점</th>
+            <td id="y-t0">0</td>
+            <td id="y-t1">0</td>
+          </tr>
+        </tfoot>
+      </table>
+      <button id="y-record" class="y-record" disabled>
+        기록할 칸을 선택하세요
+      </button>
+    </section>
+  </div>
 </main>
 <dialog id="y-help" class="y-dialog" aria-labelledby="yh-title"><div class="dialog-top"><svg class="icon" aria-hidden="true"><use href="#i-yacht"/></svg><button class="round-btn" id="yh-close" aria-label="게임 방법 닫기"><svg class="icon"><use href="#i-close"/></svg></button></div><h2 id="yh-title">요트 다이스</h2><dl>
-<dt>① 컵으로 던지기</dt><dd>한 턴에 최대 세 번 던집니다. 컵 던지기를 누르거나 트레이를 밀어 보세요. 스페이스 키로도 던질 수 있어요.</dd>
-<dt>② 주사위 보관하기</dt><dd>위쪽 다섯 눈이나 트레이의 주사위를 눌러 보관하세요. 다시 누르면 보관이 풀립니다. 숫자 키 1~5도 사용할 수 있어요. 다음 투척에는 보관하지 않은 주사위만 컵에 담깁니다.</dd>
+<dt>① 컵으로 던지기</dt><dd>한 턴에 최대 세 번 던집니다. 오른쪽 컵을 누르거나 트레이를 밀거나, 던지기 버튼을 누르세요. 컵을 흔들면 안에 담긴 주사위가 서로 부딪히고, 입구가 기울면서 펠트 위로 쏟아집니다. 스페이스 키로도 던질 수 있어요.</dd>
+<dt>② 주사위 보관하기</dt><dd>트레이 안의 주사위를 누르면 위쪽의 같은 번호 슬롯으로 옮겨집니다. 슬롯의 주사위를 다시 누르면 보관이 풀립니다. 숫자 키 1~5도 사용할 수 있어요. 다음 투척에는 보관하지 않은 주사위만 컵에 담깁니다.</dd>
 <dt>③ 점수 기록하기</dt><dd>첫 투척부터 빈 칸을 골라 점수를 기록할 수 있습니다. 조건이 맞지 않는 칸은 0점으로 채울 수 있어요. 두 사람이 번갈아 12칸씩 채우고 총점이 높은 쪽이 이깁니다.</dd>
 <dt>족보와 보너스</dt><dd>숫자 여섯 칸의 합이 63점 이상이면 35점을 더합니다. 초이스·포 다이스·풀 하우스는 다섯 눈의 합, 스몰·라지 스트레이트는 15·30점, 요트는 50점입니다. 같은 눈 다섯 개는 포 다이스와 풀 하우스로도 기록할 수 있어요.</dd></dl><button class="y-roll" id="yh-done">알겠어요</button></dialog>
 <dialog id="y-confirm" class="y-dialog" aria-labelledby="yc-title"><h2 id="yc-title">새 경기를 시작할까요?</h2><p id="yc-description">진행 중인 경기의 점수표가 초기화됩니다.</p><div class="y-dialog-actions"><button id="yc-cancel" class="y-secondary">취소</button><button id="yc-ok" class="y-roll">새 경기</button></div></dialog>

@@ -3,16 +3,23 @@ import { Quaternion, Vector3 } from "three";
 import { TRAY, insideTray } from "./config.js";
 
 export const KEY_LIGHT = [-3.7, 9, 4.1];
-const dx = -KEY_LIGHT[0] / KEY_LIGHT[1];
-const dz = -KEY_LIGHT[2] / KEY_LIGHT[1];
 export const MASK_SPAN = 3.9; // In die widths, including the penumbra.
-export function shadowCenter(p, groundY) {
-  return { x: p.x + dx * (p.y - groundY), z: p.z + dz * (p.y - groundY) };
+export function shadowCenter(p, groundY, light = KEY_LIGHT) {
+  const h = (p.y - groundY) / light[1];
+  return { x: p.x - light[0] * h, z: p.z - light[2] * h };
 }
-export function shadowState(p, side, clear, scale = { x: 1, y: 1, z: 1 }) {
-  const groundY = insideTray(p.x / scale.x, p.z / scale.z, TRAY.outer)
-    ? 0
-    : TRAY.base * scale.y;
+export function shadowState(
+  p,
+  side,
+  clear,
+  scale = { x: 1, y: 1, z: 1 },
+  receiverY,
+) {
+  const groundY =
+    receiverY ??
+    (insideTray(p.x / scale.x, p.z / scale.z, TRAY.outer)
+      ? 0
+      : TRAY.base * scale.y);
   const gap = Math.max(0, (p.y - groundY) / side - 0.5);
   return {
     groundY,
@@ -24,13 +31,15 @@ export function shadowState(p, side, clear, scale = { x: 1, y: 1, z: 1 }) {
   };
 }
 const turn = (a, b, c) => (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x);
-export function projectedOutline(q, radius) {
+export function projectedOutline(q, radius, light = KEY_LIGHT) {
   const points = [];
   const half = 0.5 - radius;
   for (const x of [-half, half])
     for (const y of [-half, half])
       for (const z of [-half, half]) {
-        points.push(shadowCenter(new Vector3(x, y, z).applyQuaternion(q), 0));
+        points.push(
+          shadowCenter(new Vector3(x, y, z).applyQuaternion(q), 0, light),
+        );
       }
   points.sort((a, b) => a.x - b.x || a.z - b.z);
   function chain(points) {
@@ -50,14 +59,19 @@ export function projectedOutline(q, radius) {
 }
 
 export class ShadowMask {
-  constructor() {
+  constructor(light = KEY_LIGHT, penumbra = 0.055) {
+    this.light = light;
+    this.penumbra = penumbra;
     this.canvas = document.createElement("canvas");
     this.canvas.width = this.canvas.height = 112;
     this.ctx = this.canvas.getContext("2d");
     this.lastQ = new Quaternion(0, 0, 0, 0);
   }
   update(q, radius, gap) {
-    const blur = Math.min(0.65, 0.055 + (Math.round(gap * 16) / 16) * 0.105);
+    const blur = Math.min(
+      0.65,
+      this.penumbra + (Math.round(gap * 16) / 16) * 0.105,
+    );
     if (
       Math.abs(this.lastQ.dot(q)) > 0.99998 &&
       this.blur === blur &&
@@ -67,7 +81,7 @@ export class ShadowMask {
     this.lastQ.copy(q);
     this.blur = blur;
     this.radius = radius;
-    const points = projectedOutline(q, radius);
+    const points = projectedOutline(q, radius, this.light);
     const ctx = this.ctx,
       n = this.canvas.width,
       k = n / MASK_SPAN;

@@ -99,6 +99,21 @@ const DIE_CONTACT = {
   contact: 0.014,
   modes: [],
 };
+// The lined cup has a short, hollow shell resonance behind the contact click.
+const CONTACTS = {
+  dice: DIE_CONTACT,
+  cup: {
+    ring: 0.48,
+    snap: 0.73,
+    cutoff: 2050,
+    contact: 0.023,
+    modes: [
+      [332, 0.94, 0.058],
+      [705, 0.39, 0.043],
+      [1060, 0.16, 0.032],
+    ],
+  },
+};
 const EIGHTH = 0.39;
 const FLOOR_GAIN = 0.0001;
 const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
@@ -246,6 +261,20 @@ function gainNode(context, value, target) {
   return node;
 }
 
+function positionSound(context, target, pan) {
+  const output = context.createStereoPanner
+    ? context.createStereoPanner()
+    : context.createGain();
+  if (output.pan) output.pan.value = clamp(Number(pan) || 0, -1, 1) * 0.79;
+  output.connect(target);
+  return output;
+}
+
+function massWeight(mass, die) {
+  const kg = Number.isFinite(mass) && mass > 0 ? mass : die.mass;
+  return clamp((kg / DICE.solid.mass) ** 0.26, 0.58, 1.8);
+}
+
 function playMode(context, output, frequency, level, duration, start, onEnded) {
   const oscillator = context.createOscillator();
   const envelope = gainNode(context, 0, output);
@@ -257,7 +286,7 @@ function playMode(context, output, frequency, level, duration, start, onEnded) {
   oscillator.onended = () => {
     oscillator.disconnect();
     envelope.disconnect();
-    onEnded();
+    onEnded?.();
   };
   oscillator.start(start);
   oscillator.stop(start + duration + 0.002);
@@ -291,7 +320,7 @@ function playContact(
     source.disconnect();
     filter.disconnect();
     envelope.disconnect();
-    onEnded();
+    onEnded?.();
   };
   source.start(start, Math.random() * 0.2, duration + 0.002);
 }
@@ -343,11 +372,16 @@ export class DiceAudio {
     this.disposed = false;
     this.timer = null;
     this.recentImpacts = [];
+    this.impactOutputs = new Set();
+    this.rollVoice = null;
+    this.lastBrush = -Infinity;
+    this.lastRollEdge = -Infinity;
     this.tick = 0;
     this.nextNote = 0;
     this.onVisibility = () => {
       if (!this.context || this.disposed) return;
       if (document.hidden) {
+        this.pauseEffects();
         this.stopClock();
         this.context.suspend().catch(() => {});
       } else {
@@ -516,33 +550,31 @@ export class DiceAudio {
     )
       return;
     const die = DICE[material] || DICE.clear;
-    const base =
-      kind === "dice" ? DIE_CONTACT : SURFACES[surface] || SURFACES.wood;
-    const realMass = Number.isFinite(mass) && mass > 0 ? mass : die.mass;
-    const weight = clamp((realMass / DICE.solid.mass) ** 0.26, 0.58, 1.8);
+    const base = CONTACTS[kind] || SURFACES[surface] || SURFACES.wood;
+    const weight = massWeight(mass, die);
     const strength = Math.min(1.45, (1 - Math.exp(-0.22 * speed)) * weight);
     const now = context.currentTime;
-    const previous = this.recentImpacts[this.recentImpacts.length - 1];
-    if (
-      previous &&
-      now - previous.time < 0.02 &&
-      strength < previous.strength * 1.3
-    )
-      return;
     this.recentImpacts = this.recentImpacts.filter(
       (hit) => now - hit.time < 0.12,
     );
-    if (this.recentImpacts.length >= 5) return;
-    this.recentImpacts.push({ time: now, strength });
+    if (
+      this.recentImpacts.length >= 5 ||
+      this.recentImpacts.some(
+        (hit) =>
+          hit.kind === kind &&
+          now - hit.time < 0.02 &&
+          strength < hit.strength * 1.3,
+      )
+    )
+      return;
+    this.recentImpacts.push({ time: now, strength, kind });
 
-    const output = context.createStereoPanner
-      ? context.createStereoPanner()
-      : context.createGain();
-    if (output.pan) output.pan.value = clamp(Number(pan) || 0, -1, 1) * 0.79;
-    output.connect(this.effects);
+    const output = positionSound(context, this.effects, pan);
+    this.impactOutputs.add(output);
     let voices = die.modes.length + base.modes.length + 1;
     const ended = () => {
-      if (--voices === 0) output.disconnect();
+      if (--voices === 0 && this.impactOutputs.delete(output))
+        output.disconnect();
     };
     const pitch = 0.9 + Math.random() * 0.2;
     const amplitude = 0.22 * strength * (kind === "wall" ? 0.87 : 1);
@@ -585,8 +617,120 @@ export class DiceAudio {
     );
   }
 
+  // One sample from a die touching the floor. Angular travel sets the corner
+  // cadence; lateral travel excites a much softer scrape in between contacts.
+  roll(motion) {
+    const {
+      material = "solid",
+      surface = "felt",
+      mass,
+      pan = 0,
+    } = motion || {};
+    const speed = Number.isFinite(motion?.speed)
+      ? Math.max(0, motion.speed)
+      : 0;
+    const spin = Number.isFinite(motion?.spin) ? Math.abs(motion.spin) : 0;
+    const context = this.context;
+    if (
+      !context ||
+      context.state !== "running" ||
+      this.disposed ||
+      (speed < 0.18 && spin < 0.56)
+    ) {
+      this.stopRoll();
+      return;
+    }
+    const now = context.currentTime;
+    if (!this.rollVoice) {
+      this.rollVoice = {
+        output: positionSound(context, this.effects, pan),
+        time: now,
+        phase: 0,
+        interval: 0.7,
+      };
+    }
+    const voice = this.rollVoice;
+    if (voice.output.pan)
+      voice.output.pan.value = clamp(Number(pan) || 0, -1, 1) * 0.79;
+    // Brief frame stalls must not emit a burst of missed edges on resumption.
+    const dt = clamp(now - voice.time, 0, 0.07);
+    voice.time = now;
+    voice.phase += dt * Math.min(21, spin * (2 / Math.PI));
+    const die = DICE[material] || DICE.solid;
+    const base = SURFACES[surface] || SURFACES.felt;
+    const strength = Math.min(
+      1.28,
+      (1 - Math.exp(-0.19 * (speed + 0.32 * spin))) * massWeight(mass, die),
+    );
+    const cutoff = Math.sqrt(base.cutoff * die.edge);
+    if (
+      speed >= 0.18 &&
+      now - this.lastBrush >= clamp(0.14 - 0.009 * speed, 0.075, 0.14)
+    ) {
+      this.lastBrush = now;
+      const slip = speed / (speed + 0.45 * spin);
+      playContact(
+        context,
+        voice.output,
+        this.noise,
+        cutoff * (0.55 + 0.17 * Math.random()),
+        Math.max(0.0002, strength * (0.035 + 0.056 * slip)),
+        base.contact * 1.9,
+        now,
+      );
+    }
+    if (voice.phase < voice.interval || now - this.lastRollEdge < 0.045) return;
+    this.lastRollEdge = now;
+    voice.phase %= voice.interval;
+    voice.interval = 0.83 + 0.34 * Math.random();
+    const level = Math.max(0.0002, strength * (0.13 + 0.035 * Math.random()));
+    const pitch = 0.84 + 0.2 * Math.random();
+    const [dieHz, , dieDecay] = die.modes[0];
+    const [floorHz, floorLevel, floorDecay] = base.modes[0];
+    playContact(
+      context,
+      voice.output,
+      this.noise,
+      cutoff * pitch,
+      level * (0.28 + 0.53 * base.snap),
+      base.contact * 0.86,
+      now,
+    );
+    playMode(
+      context,
+      voice.output,
+      dieHz * pitch,
+      level * (0.18 + 0.57 * base.ring),
+      Math.min(0.085, dieDecay * (0.4 + 0.33 * base.ring)),
+      now,
+    );
+    playMode(
+      context,
+      voice.output,
+      floorHz * pitch,
+      level * floorLevel * 0.51,
+      floorDecay * 0.63,
+      now,
+    );
+  }
+
+  stopRoll() {
+    if (!this.rollVoice) return;
+    this.rollVoice.output.disconnect();
+    this.rollVoice = null;
+  }
+
+  pauseEffects() {
+    this.stopRoll();
+    for (const output of this.impactOutputs) output.disconnect();
+    this.impactOutputs.clear();
+    this.recentImpacts.length = 0;
+    this.lastRollEdge = this.lastBrush = -Infinity;
+  }
+
   dispose() {
     this.disposed = true;
+    this.pauseEffects();
     this.stopClock();
     if (typeof document !== "undefined") {
       document.removeEventListener("visibilitychange", this.onVisibility);

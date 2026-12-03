@@ -14,6 +14,7 @@ import {
   totals,
   computerChoice,
 } from "../src/yacht-rules.js";
+import { rackSlot } from "../src/yacht-geometry.js";
 import { topFace } from "../src/physics.js";
 
 const all = [0, 1, 2, 3, 4],
@@ -156,59 +157,88 @@ test("computer uses only its hand and sheet and completes a game with legal choi
   }
   assert.ok(m.sheets.every((sheet) => sheet.every(Number.isInteger)));
 });
-test("cup releases actual bodies through its mouth and only returns unlocked dice to the solver", () => {
+test("the same five dice collide inside an open cup, leave its mouth and settle on felt", () => {
   for (const [material, count, seed] of [
     ["solid", 1, 81],
     ["clear", 2, 53],
     ["wood", 3, 171],
     ["steel", 1, 15],
   ]) {
+    const audible = new Set();
     const s = new CupThrow(
       yachtOptions({ ...DEFAULTS, material, count }),
-      () => {},
+      (e) => audible.add(e.kind),
       rng(seed),
     );
     const game = new YachtMatch();
-    const ids = game.startRoll();
-    assert.deepEqual(ids, all);
-    s.begin(ids);
-    assert.equal(
-      s.engine.world.bodies.filter((b) => b.kind === "dice").length,
-      0,
-    );
-    let sawSingle = false;
-    for (let k = 0; k < 160; k++) {
-      s.advance();
-      if (s.released === 1) sawSingle = true;
+    const dice = s.dice.slice();
+    const inside = (b) => s.contains(b);
+    assert.ok(dice.every(inside));
+    assert.ok(s.view.every((v) => v.inCup && !v.hidden));
+    assert.ok(s.vessel.shapes.length > 8);
+    s.begin(game.startRoll());
+    const contacts = new Set();
+    const crossed = new Set();
+    let onFelt = false,
+      tipped = false,
+      first;
+    for (let k = 0; k < 4000 && !first; k++) {
+      const before = dice.map(inside);
+      first = s.advance();
+      if (s.recoveries === 0) {
+        for (const [i, b] of dice.entries()) {
+          assert.equal(b.world, s.world);
+          assert.equal(s.dice[i], b);
+          if (s.cup && before[i] && !inside(b)) {
+            const local = s.vessel.pointToLocalFrame(b.position);
+            if (local.y >= 0) crossed.add(i);
+          }
+        }
+        if (s.phase === "shaking")
+          for (const c of s.world.contacts) {
+            if (c.bi.kind === "dice" && c.bj.kind === "dice")
+              contacts.add("dice");
+            if (
+              (c.bi === s.vessel && c.si !== s.vessel.shapes[0]) ||
+              (c.bj === s.vessel && c.sj !== s.vessel.shapes[0])
+            )
+              contacts.add("wall");
+          }
+        if (s.cup?.tilt > Math.PI / 2) tipped = true;
+        if (s.rollingSound()) onFelt = true;
+      }
     }
-    assert.ok(sawSingle);
-    assert.ok(s.cup.tilt < -1);
-    const first = finishCup(s);
-    assert.ok(first.faces);
+    assert.ok(first?.faces);
+    assert.deepEqual([...contacts].sort(), ["dice", "wall"]);
+    assert.equal(crossed.size, 5);
+    assert.ok(tipped && onFelt);
+    assert.ok(["cup", "dice", "floor"].every((k) => audible.has(k)));
+    assert.equal(s.rollingSound(), null);
     game.finishRoll(first.faces);
     assert.deepEqual(
       first.faces,
       s.dice.map((b) => topFace(b.quaternion).value),
     );
     for (const i of [0, 1, 2, 4]) game.toggle(i);
-    const q = s.dice[1].quaternion.clone();
+    const original = snapshotDice(s.dice[1]);
     s.showHeld(game.held);
+    const slot = rackSlot(1),
+      parked = snapshotDice(s.dice[1]);
+    assert.equal(s.view[1].position.x, slot.x);
+    assert.equal(s.view[1].position.z, slot.z);
+    assert.equal(s.view[1].position.y, slot.y + s.dice[1].side / 2);
+    assert.ok(s.view[1].racked && !s.view[1].hidden);
     s.begin(game.startRoll());
     const second = finishCup(s);
-    assert.ok(second.faces);
     game.finishRoll(second.faces);
-    assert.deepEqual(s.dice[1].quaternion.toArray(), q.toArray());
-    assert.equal(
-      s.engine.world.bodies.filter((b) => b.kind === "dice").length,
-      1,
-    );
+    assert.deepEqual(snapshotDice(s.dice[1]), parked);
+    assert.equal(s.world.bodies.filter((b) => b.kind === "dice").length, 1);
     for (const i of [0, 1, 2, 4]) assert.equal(game.values[i], first.faces[i]);
+    game.toggle(1);
+    s.showHeld(game.held);
+    assert.deepEqual(snapshotDice(s.dice[1]), original);
     s.newHand();
-    assert.equal(s.dice.length, 5);
-    assert.equal(
-      s.engine.world.bodies.filter((b) => b.kind === "dice").length,
-      5,
-    );
+    assert.ok(s.view.every((v) => v.inCup && !v.racked));
     s.restoreHand(game.values, game.held);
     assert.deepEqual(
       s.dice.map((b) => topFace(b.quaternion).value),
@@ -216,6 +246,9 @@ test("cup releases actual bodies through its mouth and only returns unlocked dic
     );
   }
 });
+function snapshotDice(b) {
+  return [b.position.toArray(), b.quaternion.toArray()];
+}
 
 test("a full 24-turn physical cup game reaches the final totals with both score sheets filled", () => {
   const match = new YachtMatch(),

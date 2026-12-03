@@ -376,21 +376,9 @@ export function createTray() {
   group.add(stitching);
   return {
     group,
-    setSurface(key, trayStyle) {
-      const yacht = trayStyle === "yacht";
-      const grain = surfaceTexture(yacht ? "black-ash" : "wood");
-      timber.map = polished.map = grain;
-      timber.color.set(yacht ? "#aba8a6" : "#b99877");
-      polished.color.set(yacht ? "#dbd2c9" : "#d2b18d");
-      polished.roughness = yacht ? 0.28 : 0.36;
-      gold.color.set(yacht ? "#757171" : "#ccb47b");
-      dark.color.set(yacht ? "#212127" : "#52362b");
-      borderShade.material.color.set(yacht ? "#37121b" : "#1b352c");
-      stitchMat.color.set(yacht ? "#d99d8e" : "#c4c1a2");
-      floor.material.map = surfaceTexture(yacht ? "yacht-felt" : key);
-      floor.material.color.set(
-        yacht ? "#efdbd7" : key === "felt" ? "#c1c9bd" : "#e3e4db",
-      );
+    setSurface(key) {
+      floor.material.map = surfaceTexture(key);
+      floor.material.color.set(key === "felt" ? "#c1c9bd" : "#e3e4db");
       floor.material.roughness = {
         wood: 0.42,
         granite: 0.36,

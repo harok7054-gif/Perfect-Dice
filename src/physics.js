@@ -28,6 +28,7 @@ import {
   contactPair,
 } from "./config.js";
 
+import { yachtFootprint, insideYacht } from "./yacht-geometry.js";
 import { defaultHeight } from "./throw-input.js";
 
 const directions = FACES.map((face) => new Vec3(...face.n));
@@ -158,9 +159,12 @@ function prism(pointsA, pointsB, material, kind) {
   return staticConvex([...pointsA, ...pointsB], faces, material, kind);
 }
 
-function addTray(world, floorMaterial, railMaterial, scale) {
-  const point = (x, y, z) => new Vec3(x * scale.x, y * scale.y, z * scale.z);
-  const floor = footprint(0.001);
+function addTray(world, floorMaterial, railMaterial, scale, yacht) {
+  const outline = yacht
+    ? (offset) => yachtFootprint(offset * scale.x)
+    : footprint;
+  const point = (x, y, z) => new Vec3(x, y * scale.y, z);
+  const floor = outline(0.001);
   const layer = (y) => floor.map(([x, z]) => point(x, y, z));
   world.addBody(prism(layer(TRAY.base), layer(0), floorMaterial, "floor"));
   const profile = [
@@ -170,7 +174,7 @@ function addTray(world, floorMaterial, railMaterial, scale) {
     [TRAY.outer, TRAY.base],
   ];
   const rings = profile.map(([offset, y]) =>
-    footprint(offset).map(([x, z]) => point(x, y, z)),
+    outline(offset).map(([x, z]) => point(x, y, z)),
   );
   for (let i = 0; i < floor.length; i++) {
     world.addBody(
@@ -248,7 +252,13 @@ export class DiceTable {
     this.dicePair = this.addPair(this.dieMaterial, this.dieMaterial);
     this.trayScale =
       options.trayStyle === "yacht" ? YACHT_TRAY_SCALE : { x: 1, y: 1, z: 1 };
-    addTray(this.world, this.floorMaterial, this.railMaterial, this.trayScale);
+    addTray(
+      this.world,
+      this.floorMaterial,
+      this.railMaterial,
+      this.trayScale,
+      options.trayStyle === "yacht",
+    );
     this.bodies = [];
     this.reset(options);
   }
@@ -330,9 +340,12 @@ export class DiceTable {
         if (speed > 0.38)
           this.onImpact({
             material,
-            surface: ["wall", "desk"].includes(evt.body.kind)
-              ? "wood"
-              : surface,
+            surface:
+              evt.body.kind === "cup"
+                ? "leather"
+                : ["wall", "desk"].includes(evt.body.kind)
+                  ? "wood"
+                  : surface,
             kind: evt.body.kind,
             speed: speed * 0.72,
             mass: body.mass,
@@ -455,7 +468,7 @@ export class DiceTable {
     w.q.copy(q);
     if (w.stable >= 2 && body.sleepState !== Body.SLEEPING) body.sleep();
   }
-  step() {
+  step(allowSettle = true) {
     if (!this.rolling) return null;
     this.world.step(DT);
     this.elapsed += DT;
@@ -474,6 +487,7 @@ export class DiceTable {
         b.angularVelocity.scale(Math.exp(-drag * DT * 4), b.angularVelocity);
       }
     }
+    if (!allowSettle) return null;
     this.sampleClock += DT;
     if (this.sampleClock >= 0.22) {
       this.sampleClock = 0;
@@ -493,9 +507,9 @@ export class DiceTable {
       this.bodies.some(
         (body, i) =>
           tops[i].alignment < 0.965 ||
-          !insideTray(
-            body.position.x / this.trayScale.x,
-            body.position.z / this.trayScale.z,
+          !(this.options.trayStyle === "yacht" ? insideYacht : insideTray)(
+            body.position.x,
+            body.position.z,
           ),
       )
     ) {

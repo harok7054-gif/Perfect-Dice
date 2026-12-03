@@ -78,7 +78,7 @@ function wrappedMark(context, x, y, reach, paint) {
   if (offsetX && offsetY) paint(context, x + offsetX, y + offsetY);
 }
 
-function walnut(context, random, black = false) {
+function walnut(context, random) {
   const waviness = noiseField(3, 7, random);
   const broadGrain = noiseField(3, 22, random);
   const rings = noiseField(5, 103, random);
@@ -96,8 +96,35 @@ function walnut(context, random, black = false) {
       32 * pore +
       6 * fibers(x, grainY) +
       4 * (random() - 0.5);
-    if (black) tone(rgb, 53, 52, 54, shade * 0.44, 0.98, 1.04);
-    else tone(rgb, 130, 84, 54, shade, 1.25, 0.68);
+    tone(rgb, 130, 84, 54, shade, 1.25, 0.68);
+  });
+}
+
+// Run long pores along the length of three joined oak boards. The grain and
+// joints meet across tile boundaries, including on wide desktop screens.
+function oakTable(context, random) {
+  const figure = noiseField(2, 8, random);
+  const growth = noiseField(4, 93, random);
+  const pores = noiseField(30, 232, random);
+  const fibers = noiseField(39, 400, random);
+  const boards = [2.3, -3.5, 0.7];
+  raster(context, (x, y, rgb) => {
+    const undulation = figure(x, y);
+    const h = y + 9 * undulation + 1.5 * Math.sin((turn * x) / size);
+    const line = growth(x, h);
+    const pore = Math.max(0, pores(x, h) - 0.16);
+    const plank = (y * boards.length) / size;
+    const joint = (Math.min(plank % 1, 1 - (plank % 1)) * size) / boards.length;
+    const shade =
+      boards[Math.floor(plank)] +
+      6 * undulation +
+      13 * line -
+      23 * pore +
+      4 * fibers(x, h) +
+      5 * (random() - 0.5) -
+      23 * Math.exp(-2.7 * joint) +
+      5 * Math.exp(-2 * (joint - 2) ** 2);
+    tone(rgb, 185, 132, 80, shade, 1.14, 0.79);
   });
 }
 
@@ -123,7 +150,7 @@ function felt(context, random, red = false) {
   const dye = noiseField(7, 9, random);
   raster(context, (x, y, rgb) => {
     const shade = 3.6 * dye(x, y) + 4 * nap(x, y) + (random() - 0.5) * 21;
-    if (red) tone(rgb, 160, 42, 56, shade, 1.05, 0.84);
+    if (red) tone(rgb, 165, 46, 48, shade, 1.12, 0.8);
     else tone(rgb, 57, 105, 94, shade, 0.77, 0.88);
   });
   // Short, scattered fibers give the pile a broken sheen rather than a weave.
@@ -250,13 +277,13 @@ function granite(context, random) {
 }
 
 const recipes = {
+  "table-oak": { seed: 0x4c9971, paint: oakTable },
   wood: { seed: 0x4195bb3, paint: walnut },
   neoprene: { seed: 0x2a50539, paint: neoprene },
   felt: { seed: 0x42a50b9, paint: felt },
   leather: { seed: 0xef130a4b, paint: leather },
   granite: { seed: 0xa134eca2, paint: granite },
   "yacht-felt": { seed: 0x985ce3, paint: (ctx, rng) => felt(ctx, rng, true) },
-  "black-ash": { seed: 0x4195bb3, paint: (ctx, rng) => walnut(ctx, rng, true) },
   "cup-hide": {
     seed: 0xef130a4b,
     paint: (ctx, rng) => leather(ctx, rng, true),

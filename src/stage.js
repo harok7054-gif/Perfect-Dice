@@ -6,14 +6,19 @@ import {
   shadowStamp,
   trayShadowStamp,
   trayVisualScale,
+  surfaceTexture,
 } from "./model.js";
 import { CanvasTable } from "./canvas-table.js";
 import { clamp, footprint, EDGES, TRAY } from "./config.js";
 
 import { KEY_LIGHT, ShadowMask, shadowCenter, shadowState } from "./shadows.js";
-import { createYachtCup, cupScreenTop } from "./yacht-cup.js";
+import { createYachtCup } from "./yacht-cup.js";
+import { YACHT_KEY_LIGHT, createYachtTable } from "./yacht-table-model.js";
+import { insideYacht, yachtFootprint } from "./yacht-geometry.js";
+import { textureTile } from "./textures.js";
 
 const HOME = { angle: 0.27, pitch: 0.72, zoom: 1 };
+const YACHT_HOME = { angle: 0, pitch: 1.47, zoom: 1 };
 export class Stage {
   constructor(host) {
     this.host = host;
@@ -92,8 +97,10 @@ export class Stage {
     this.scene.environment = this.environment.texture;
     room.dispose();
     pmrem.dispose();
-    this.scene.add(new THREE.HemisphereLight("#fffff4", "#8c9c91", 0.84));
+    this.fill = new THREE.HemisphereLight("#fffff4", "#8c9c91", 0.84);
+    this.scene.add(this.fill);
     const light = new THREE.DirectionalLight("#fff7df", 1.65);
+    this.keyLight = light;
     light.position.set(...KEY_LIGHT);
     light.castShadow = true;
     light.shadow.mapSize.set(1024, 1024);
@@ -109,6 +116,7 @@ export class Stage {
     light.shadow.bias = -0.0005;
     this.scene.add(light);
     const rim = new THREE.DirectionalLight("#d0efff", 0.65);
+    this.rimLight = rim;
     rim.position.set(4, 5, -5);
     this.scene.add(rim);
     this.tray = createTray();
@@ -129,13 +137,56 @@ export class Stage {
     this.trayOcclusion = occlusion;
   }
   configure(options, bodies) {
+    const yacht = options.trayStyle === "yacht";
+    if (yacht !== Boolean(this.isYacht))
+      this.view = { ...(yacht ? YACHT_HOME : HOME) };
+    this.isYacht = yacht;
+    this.lightVector = yacht ? YACHT_KEY_LIGHT : KEY_LIGHT;
     this.options = { ...options };
     this.bodies = bodies;
     this.held = null;
     this.trayScale = trayVisualScale(options.trayStyle);
-    if (options.trayStyle !== "yacht") this.setCup(null, false);
+    if (yacht && !this.woodBackground) {
+      const url = textureTile("table-oak").toDataURL("image/jpeg", 0.87);
+      this.host
+        .closest("#yacht-screen")
+        ?.style.setProperty("--yacht-wood", 'url("' + url + '")');
+      this.woodBackground = true;
+    }
+    if (!yacht) this.setCup(null, false);
+    if (this.width) this.moveCamera();
     if (this.renderer) {
-      this.tray.setSurface(options.surface, options.trayStyle);
+      this.tray.group.visible = this.trayOcclusion.visible = !yacht;
+      if (!yacht) this.tray.setSurface(options.surface);
+      if (yacht && !this.yachtTable) {
+        this.yachtTable = createYachtTable(surfaceTexture("yacht-felt"));
+        this.scene.add(this.yachtTable);
+        this.deskShadow = new THREE.Mesh(
+          new THREE.PlaneGeometry(70, 70),
+          new THREE.ShadowMaterial({
+            color: 0x291509,
+            opacity: 0.47,
+            depthWrite: false,
+          }),
+        );
+        this.deskShadow.rotation.x = -Math.PI / 2;
+        this.deskShadow.position.y = -0.495;
+        this.deskShadow.receiveShadow = true;
+        this.scene.add(this.deskShadow);
+      }
+      if (this.yachtTable)
+        this.yachtTable.visible = this.deskShadow.visible = yacht;
+      this.keyLight.position.set(...this.lightVector);
+      this.renderer.shadowMap.type = yacht
+        ? THREE.PCFShadowMap
+        : THREE.PCFSoftShadowMap;
+      this.keyLight.shadow.radius = yacht ? 3 : 1;
+      this.keyLight.intensity = yacht ? 2.15 : 1.65;
+      this.keyLight.color.set(yacht ? "#fff3df" : "#fff7df");
+      this.fill.intensity = yacht ? 0.97 : 0.84;
+      this.fill.groundColor.set(yacht ? "#a48778" : "#8c9c91");
+      this.rimLight.intensity = yacht ? 0.4 : 0.65;
+      this.rimLight.color.set(yacht ? "#ebe9e2" : "#d0efff");
       const scale = this.trayScale;
       this.tray.group.scale.copy(scale);
       this.trayOcclusion.scale.set(8.8 * scale.x, 6.6 * scale.z, 1);
@@ -144,10 +195,19 @@ export class Stage {
         -0.23 * scale.y,
         0.1 * scale.z,
       );
-      const outline = footprint(0.001).map(([x, z]) => [
-        x * scale.x,
-        z * scale.z,
-      ]);
+      const floor = yacht ? yachtFootprint(0.001) : footprint(0.001);
+      // The rounded, opaque shell already occludes the small corner regions.
+      // Four uniforms suffice for the additional transparent die shadow stamp.
+      const xmax = yacht && Math.max(...floor.map((p) => p[0])),
+        zmax = yacht && Math.max(...floor.map((p) => p[1]));
+      const outline = yacht
+        ? [
+            [-xmax, -zmax],
+            [xmax, -zmax],
+            [xmax, zmax],
+            [-xmax, zmax],
+          ]
+        : floor.map(([x, z]) => [x * scale.x, z * scale.z]);
       this.floorClip = outline.map(([x, z], i) => {
         const [u, v] = outline[(i + 1) % outline.length];
         const normal = new THREE.Vector3(z - v, 0, u - x).normalize();
@@ -187,7 +247,7 @@ export class Stage {
         return mesh;
       };
       this.shadows = bodies.map(() => {
-        const mask = new ShadowMask(),
+        const mask = new ShadowMask(this.lightVector, yacht ? 0.12 : 0.055),
           texture = new THREE.CanvasTexture(mask.canvas);
         texture.generateMipmaps = false;
         texture.minFilter = THREE.LinearFilter;
@@ -235,7 +295,10 @@ export class Stage {
   moveCamera() {
     const { angle, pitch, zoom } = this.view,
       aspect = this.width / this.height;
-    const worldWidth = Math.max(8.55, 5.18 * aspect) / zoom;
+    const worldWidth =
+      (this.isYacht
+        ? Math.max(10.22, 8.78 * aspect)
+        : Math.max(8.55, 5.18 * aspect)) / zoom;
     const halfH = worldWidth / aspect / 2;
     this.halfHeight = halfH;
     Object.assign(this.camera, {
@@ -245,17 +308,18 @@ export class Stage {
       bottom: -halfH,
     });
     const d = 14;
+    const target = this.isYacht ? [0.16, 0.28, -0.43] : [0, 0.09, 0];
     this.camera.position.set(
-      d * Math.cos(pitch) * Math.sin(angle),
-      0.09 + d * Math.sin(pitch),
-      d * Math.cos(pitch) * Math.cos(angle),
+      target[0] + d * Math.cos(pitch) * Math.sin(angle),
+      target[1] + d * Math.sin(pitch),
+      target[2] + d * Math.cos(pitch) * Math.cos(angle),
     );
-    this.camera.lookAt(0, 0.09, 0);
+    this.camera.lookAt(...target);
     this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld();
   }
   home() {
-    this.view = { ...HOME };
+    this.view = { ...(this.isYacht ? YACHT_HOME : HOME) };
     this.moveCamera();
     this.draw();
   }
@@ -283,6 +347,10 @@ export class Stage {
       x: dx * Math.cos(angle) + dy * Math.sin(angle),
       z: -dx * Math.sin(angle) + dy * Math.cos(angle),
     };
+  }
+  projectToHost(x, y, z) {
+    const point = new THREE.Vector3(x, y, z).project(this.camera);
+    return [(point.x + 1) / 2, (1 - point.y) / 2];
   }
   hit(clientX, clientY, touch = false) {
     const rect = this.host.getBoundingClientRect();
@@ -345,12 +413,22 @@ export class Stage {
         m.quaternion.copy(b.quaternion);
         m.scale.setScalar(b.side);
         if (held?.index === i) m.position.y += held.height;
+        if (b.inCup || b.racked) {
+          // The real cup lining and rack seats themselves receive mapped shadows.
+          s.floor.visible = s.desk.visible = s.contact.visible = false;
+          return;
+        }
         const p = m.position;
         const state = shadowState(
           p,
           b.side,
           this.options.material === "clear",
           this.trayScale,
+          this.isYacht
+            ? insideYacht(p.x, p.z)
+              ? 0
+              : TRAY.base * this.trayScale.y
+            : undefined,
         );
         if (
           s.mask.update(
@@ -364,18 +442,21 @@ export class Stage {
           [s.floor, 0],
           [s.desk, TRAY.base * this.trayScale.y],
         ]) {
-          const center = shadowCenter(p, y);
+          const center = shadowCenter(p, y, this.lightVector);
           mesh.position.set(center.x, y + 0.006, center.z);
           mesh.scale.set(state.span, state.span, 1);
           // Opaque dice also cast the directional light's shadow map.
           mesh.material.opacity =
-            state.opacity * (this.options.material === "clear" ? 1 : 0.68);
+            state.opacity *
+            (this.options.material === "clear" ? 1 : 0.68) *
+            (this.isYacht ? 0.46 : 1);
         }
         s.contact.material.clippingPlanes =
           state.groundY === 0 ? this.floorClip : null;
         s.contact.position.set(p.x, state.groundY + 0.009, p.z);
         s.contact.scale.set(state.contactSpan, state.contactSpan, 1);
-        s.contact.material.opacity = state.contactOpacity;
+        s.contact.material.opacity =
+          state.contactOpacity * (this.isYacht ? 0.57 : 1);
         s.contact.visible = state.contactOpacity > 0.01;
       });
     this.draw();
@@ -386,22 +467,20 @@ export class Stage {
     // high-flying die would otherwise disappear through the top of the canvas.
     const { angle, pitch } = this.view;
     let shift = 0;
-    for (const [i, b] of this.bodies.entries()) {
-      if (b.hidden) continue;
-      const y = b.position.y + (this.held?.index === i ? this.held.height : 0);
-      const depth =
-        b.position.x * Math.sin(angle) + b.position.z * Math.cos(angle);
-      const top =
-        (y - 0.09) * Math.cos(pitch) - depth * Math.sin(pitch) + 0.84 * b.side;
-      const lift = Math.max(0, y - b.side / 2 - 0.15);
-      shift = Math.max(shift, Math.min(lift, top - this.halfHeight * 0.88));
-    }
-    if (this.cupPose) {
-      shift = Math.max(
-        shift,
-        cupScreenTop(this.cupPose, angle, pitch) - this.halfHeight * 0.94,
-      );
-    }
+    if (!this.isYacht)
+      for (const [i, b] of this.bodies.entries()) {
+        if (b.hidden) continue;
+        const y =
+          b.position.y + (this.held?.index === i ? this.held.height : 0);
+        const depth =
+          b.position.x * Math.sin(angle) + b.position.z * Math.cos(angle);
+        const top =
+          (y - 0.09) * Math.cos(pitch) -
+          depth * Math.sin(pitch) +
+          0.84 * b.side;
+        const lift = Math.max(0, y - b.side / 2 - 0.15);
+        shift = Math.max(shift, Math.min(lift, top - this.halfHeight * 0.88));
+      }
     if (Math.abs(this.camera.top - this.halfHeight - shift) > 0.00001) {
       this.camera.top = this.halfHeight + shift;
       this.camera.bottom = -this.halfHeight + shift;

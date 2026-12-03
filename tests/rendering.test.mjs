@@ -9,6 +9,8 @@ import {
 } from "three";
 import { Stage } from "../src/stage.js";
 import { shadowCenter, shadowState, projectedOutline } from "../src/shadows.js";
+import { rackSlot } from "../src/yacht-geometry.js";
+import { createYachtTable } from "../src/yacht-table-model.js";
 import { TRAY } from "../src/config.js";
 
 test("the smallest dice keep a finger-sized target on a narrow screen", () => {
@@ -67,4 +69,23 @@ test("directional shadow silhouette rotates with its die", () => {
   assert.ok(base.length >= 4 && rotated.length >= 4);
   assert.notDeepEqual(rotated, base);
   assert.ok([...base, ...rotated].every((p) => Number.isFinite(p.x + p.z)));
+});
+
+test("the five selectable Yacht slots open onto their actual raised seats", () => {
+  const table = createYachtTable(null);
+  table.updateMatrixWorld(true);
+  const topAt = (x, z) => {
+    const ray = new Raycaster(new Vector3(x, 8, z), new Vector3(0, -1, 0));
+    return ray.intersectObject(table, true)[0]?.point.y;
+  };
+  assert.ok(Math.abs(topAt(0, 0)) < 0.0001);
+  for (let i = 0; i < 5; i++) {
+    const { x, y, z } = rackSlot(i);
+    assert.ok(Math.abs(topAt(x, z) - y) < 0.0001);
+    if (i < 4) assert.ok(topAt((x + rackSlot(i + 1).x) / 2, z) > y);
+  }
+  table.traverse((m) => {
+    m.geometry?.dispose();
+    m.material?.dispose();
+  });
 });

@@ -1,10 +1,8 @@
-import { Quaternion, Vec3 } from "cannon-es";
+import { Body, Quaternion, Vec3 } from "cannon-es";
 import {
   DT,
   dieSide,
   clamp,
-  insideTray,
-  YACHT_TRAY_SCALE,
   FACES,
   MATERIALS,
   EDGES,
@@ -12,6 +10,19 @@ import {
   DEFAULTS,
 } from "./config.js";
 import { DiceTable, topFace } from "./physics.js";
+
+import {
+  YACHT_CUP_SCALE as SCALE,
+  insideYacht,
+  rackSlot,
+} from "./yacht-geometry.js";
+import {
+  cupFloor,
+  cupMouth,
+  makeCupBody,
+  placeCup,
+  driveCup,
+} from "./cup-collider.js";
 
 export const isYachtRoute = (hash) => hash.split("?")[0] === "#yacht";
 export function yachtLink(studio) {
@@ -57,97 +68,166 @@ export function yachtOptions(studio) {
     trayStyle: "yacht",
   };
 }
-const SCALE = 1.3;
-const IDLE = { x: -1.84, y: 1.91, z: 0.25, tilt: 0, scale: SCALE };
-const POUR = { x: -1.22, y: 1.55, z: 0.02, tilt: -1.7, scale: SCALE };
-const GATHER = 0.52,
-  SHAKE = 0.91,
-  FIRST = 1.15,
-  SPACING = 0.23;
+const IDLE = {
+  x: 2.12,
+  y: 1.45 * SCALE + 0.035,
+  z: 0.22,
+  tilt: 0,
+  scale: SCALE,
+};
+const UP = new Vec3(0, 1, 0);
+const SHAKE_TIME = 1.34,
+  TIP_TIME = 0.76,
+  RETURN_TIME = 0.56;
 const smooth = (t) => {
   const n = clamp(t, 0, 1);
   return n * n * (3 - 2 * n);
 };
-function between(a, b, t) {
-  return a + (b - a) * t;
+const lerp = (a, b, t) => a + (b - a) * t;
+
+function faceUp(value, yaw = 0) {
+  const normal = new Vec3(...FACES.find((f) => f.value === value).n);
+  return new Quaternion()
+    .setFromAxisAngle(UP, yaw)
+    .mult(new Quaternion().setFromVectors(normal, UP));
 }
-function poseBetween(a, b, t) {
-  return {
-    x: between(a.x, b.x, t),
-    y: between(a.y, b.y, t),
-    z: between(a.z, b.z, t),
-    tilt: between(a.tilt, b.tilt, t),
-    scale: SCALE,
-  };
+function packed(slot, side) {
+  const d = side * 0.525;
+  return slot === 4
+    ? [side * 0.23, -side * 0.25, 1]
+    : [
+        [-d, -d, 0],
+        [d, d, 0],
+        [d, -d, 0],
+        [-d, d, 0],
+      ][slot];
 }
-function cupPose(t, last) {
-  if (t < GATHER) return { ...IDLE };
-  if (t < SHAKE) {
-    const u = (t - GATHER) / (SHAKE - GATHER);
-    const shake = Math.sin(4 * Math.PI * u) * Math.sin(Math.PI * u);
-    return {
-      ...IDLE,
-      x: IDLE.x + 0.16 * shake,
-      y: IDLE.y + 0.43 * Math.sin(Math.PI * u),
-      tilt: 0.17 * shake,
-    };
-  }
-  if (t < FIRST)
-    return poseBetween(IDLE, POUR, smooth((t - SHAKE) / (FIRST - SHAKE)));
-  if (t < last + 0.11) return { ...POUR };
-  const u = smooth((t - last - 0.11) / 0.38);
-  return u >= 1
-    ? null
-    : poseBetween(POUR, { ...POUR, x: -5.4, y: 2.85, tilt: -1.15 }, u);
+function snapshot(b) {
+  return { position: b.position.clone(), quaternion: b.quaternion.clone() };
+}
+function clearMotion(b) {
+  b.velocity.setZero();
+  b.angularVelocity.setZero();
+  b.force.setZero();
+  b.torque.setZero();
+  b.aabbNeedsUpdate = true;
+  b.updateInertiaWorld(true);
+}
+function enroll(world, b) {
+  if (b.world !== world) world.addBody(b);
+}
+function remove(world, b) {
+  if (b.world === world) world.removeBody(b);
 }
 
 export class CupThrow {
   constructor(options, onImpact = () => {}, random = Math.random) {
     this.options = options;
-    this.onImpact = onImpact;
     this.random = random;
     this.engine = new DiceTable(options, onImpact, random);
-    this.resetView();
+    this.world = this.engine.world;
+    this.vessel = makeCupBody(this.engine);
+    this.local = new Vec3();
+    this.prepareHand();
   }
-  resetView() {
+  prepareHand() {
     this.dice = this.engine.bodies.slice();
     this.view = this.dice.map((b) => ({
-      position: b.position.clone(),
-      quaternion: b.quaternion.clone(),
+      ...snapshot(b),
       side: b.side,
       hidden: false,
+      inCup: true,
+      racked: false,
     }));
-    this.cup = { ...IDLE };
-    this.playing = false;
-    this.invalid = null;
-    this.pending = null;
-    this.recoveries = 0;
+    this.tablePoses = this.dice.map(snapshot);
+    this.held = Array(5).fill(false);
     this.resolved = Array(5).fill(null);
+    this.pending = null;
+    this.invalid = null;
+    this.recoveries = 0;
+    this.playing = false;
+    this.loaded = true;
+    this.phase = "ready";
+    this.cup = { ...IDLE };
+    placeCup(this.vessel, this.cup);
+    enroll(this.world, this.vessel);
+    // The first hand is already in the upright cup. Let gravity seat it on the lining.
+    this.dice.forEach((b, i) => {
+      const [x, z, layer] = packed(i, b.side);
+      b.position.set(
+        IDLE.x + x,
+        IDLE.y + cupFloor + b.side * (0.54 + layer * 1.08),
+        IDLE.z + z,
+      );
+      b.quaternion.copy(faceUp(i + 1, [0.27, -0.17, 0.12, -0.24, 0.37][i]));
+      clearMotion(b);
+      b.wakeUp();
+    });
+    for (let i = 0; i < 38; i++) this.world.step(DT);
+    this.dice.forEach((b) => b.sleep());
+    this.sync();
   }
   newHand() {
-    // Some dice can be parked off-world in the upper holding rack.
-    this.engine.bodies = this.dice.filter((b) => b.world === this.engine.world);
+    this.dice.forEach((b) => remove(this.world, b));
+    this.engine.bodies = [];
     this.engine.reset(this.options);
-    this.resetView();
+    this.prepareHand();
   }
   restoreHand(values, held) {
-    const up = new Vec3(0, 1, 0);
+    if (!values.some(Boolean)) return;
+    this.loaded = false;
+    this.cup = null;
+    remove(this.world, this.vessel);
     this.dice.forEach((b, i) => {
-      if (!values[i]) return;
-      const normal = new Vec3(...FACES.find((f) => f.value === values[i]).n);
-      const faceUp = new Quaternion().setFromVectors(normal, up);
-      new Quaternion()
-        .setFromAxisAngle(up, 0.12 * (i - 2))
-        .mult(faceUp, b.quaternion);
-      this.view[i].quaternion.copy(b.quaternion);
+      b.position.copy(this.tablePoses[i].position);
+      b.quaternion.copy(faceUp(values[i] || i + 1, (i - 2) * 0.12));
+      clearMotion(b);
+      b.sleep();
+      this.tablePoses[i] = snapshot(b);
     });
     this.showHeld(held);
-    if (values.some(Boolean)) this.cup = null;
+  }
+  sync() {
+    for (const [i, b] of this.dice.entries()) {
+      const v = this.view[i];
+      v.position.copy(b.position);
+      v.quaternion.copy(b.quaternion);
+      v.racked = this.held[i];
+      v.inCup =
+        !!this.cup &&
+        b.world === this.world &&
+        b.type === Body.DYNAMIC &&
+        !v.racked &&
+        this.contains(b);
+    }
+  }
+  contains(b, margin = 0) {
+    this.vessel.pointToLocalFrame(b.position, this.local);
+    return (
+      this.local.y <= margin &&
+      this.local.y >= cupFloor - 0.08 &&
+      Math.hypot(this.local.x, this.local.z) < cupMouth + margin
+    );
   }
   showHeld(held) {
-    this.view.forEach((v, i) => {
-      v.hidden = held[i];
+    this.dice.forEach((b, i) => {
+      if (this.held[i] === held[i]) return;
+      if (held[i]) {
+        this.tablePoses[i] = snapshot(b);
+        remove(this.world, b);
+        const slot = rackSlot(i);
+        b.position.set(slot.x, slot.y + b.side / 2, slot.z);
+        b.quaternion.copy(faceUp(topFace(this.tablePoses[i].quaternion).value));
+      } else {
+        b.position.copy(this.tablePoses[i].position);
+        b.quaternion.copy(this.tablePoses[i].quaternion);
+        enroll(this.world, b);
+      }
+      clearMotion(b);
+      b.sleep();
     });
+    this.held = held.slice();
+    this.sync();
   }
   begin(indices) {
     if (this.playing || !indices.length) return false;
@@ -159,124 +239,203 @@ export class CupThrow {
   }
   startPass(indices) {
     this.active = indices.slice();
-    this.origins = this.view.map((v) => v.position.clone());
-    for (const b of this.dice)
-      if (b.world === this.engine.world) this.engine.world.removeBody(b);
-    this.engine.bodies = [];
+    this.origins = this.dice.map((b) => b.position.clone());
     this.time = 0;
-    this.released = 0;
-    this.rattles = 0;
+    this.phase = this.loaded ? "shaking" : "loading";
+    this.loadTime = this.loaded ? 0 : 0.94;
+    this.retractAt = null;
     this.invalid = null;
     this.playing = true;
     this.cup = { ...IDLE };
-    this.view.forEach((v, i) => {
-      v.hidden = !this.active.includes(i);
+    this.variation = {
+      phase: this.random() * Math.PI * 2,
+      frequency: 2.6 + this.random() * 0.55,
+      amplitude: 0.24 + this.random() * 0.092,
+      z: (this.random() - 0.5) * 1.6,
+      landingX: -0.85 + (this.random() - 0.5) * 1.2,
+    };
+    const onFelt = this.dice.filter(
+      (b, i) => !indices.includes(i) && !this.held[i],
+    );
+    if (onFelt.length) {
+      // When retrieving a cocked die, pour toward an open part of the felt.
+      let clearance = -1;
+      for (const x of [-2.0, -0.4, 1.1])
+        for (const z of [-1.45, 0, 1.45]) {
+          const room = Math.min(
+            ...onFelt.map(
+              (b) => (b.position.x - x) ** 2 + (b.position.z - z) ** 2,
+            ),
+          );
+          if (room > clearance) {
+            clearance = room;
+            this.variation.landingX = x;
+            this.variation.z = z / 1.7;
+          }
+        }
+    }
+    if (this.loadTime) this.cup = this.poseAt(-this.loadTime);
+    placeCup(this.vessel, this.cup);
+    enroll(this.world, this.vessel);
+    this.dice.forEach((b, i) => {
+      if (!indices.includes(i)) {
+        // A recovered valid die on the felt still blocks the moving dice.
+        if (!this.held[i]) {
+          b.type = Body.STATIC;
+          b.updateMassProperties();
+        }
+        return;
+      }
+      b.type = Body.DYNAMIC;
+      b.updateMassProperties();
+      b.allowSleep = false;
+      b.leftTray = false;
+      b.watch.stable = 0;
+      if (this.loaded) enroll(this.world, b);
+      else remove(this.world, b); // Pick up an unlocked die only until it reaches the mouth.
+      b.wakeUp();
     });
+    this.loaded = false;
+    this.engine.bodies = indices.map((i) => this.dice[i]);
     this.engine.beginRoll();
+    this.sync();
   }
-  release(slot) {
-    const id = this.active[slot],
-      b = this.dice[id],
-      r = this.random;
-    // The lip is shared by all dice. Lane, release time, orientation and impulse
-    // vary; every die subsequently uses the same colliders and solver as Studio.
-    const lane = [-0.43, 0.43, 0, -0.52, 0.49][slot] + (r() - 0.5) * 0.17;
-    b.position.set(
-      POUR.x + 0.33,
-      POUR.y - 0.02 + (r() - 0.5) * 0.12,
-      POUR.z + lane,
-    );
-    const u = r(),
-      a = 2 * Math.PI * r(),
-      d = 2 * Math.PI * r();
-    b.quaternion.set(
-      Math.sqrt(1 - u) * Math.sin(a),
-      Math.sqrt(1 - u) * Math.cos(a),
-      Math.sqrt(u) * Math.sin(d),
-      Math.sqrt(u) * Math.cos(d),
-    );
-    b.force.setZero();
-    b.torque.setZero();
-    b.leftTray = false;
-    const weight = clamp((0.0037 / b.mass) ** 0.13, 0.78, 1.12);
-    b.velocity.set(
-      [3.95, 3.4, 3.9, 2.25, 1.7][slot] + (r() - 0.5) * 1.1,
-      1.05 + 1.15 * r(),
-      lane * 3.1 + (r() - 0.5) * 1.4,
-    );
-    const axis = new Vec3(r() * 2 - 1, r() * 1.3 - 0.65, r() * 2 - 1);
-    if (axis.lengthSquared() < 0.0001) axis.set(0.9, 0, 0.3);
-    axis.normalize();
-    axis.scale((7.5 + 7 * r()) * weight, b.angularVelocity);
-    b.watch.stable = 0;
-    b.watch.p.copy(b.position);
-    b.watch.q.copy(b.quaternion);
-    b.updateInertiaWorld(true);
-    b.aabbNeedsUpdate = true;
-    this.engine.world.addBody(b);
-    this.engine.bodies.push(b);
-    b.wakeUp();
-    this.view[id].hidden = false;
+  loadDice() {
+    for (const [j, id] of this.active.entries()) {
+      const b = this.dice[id];
+      if (b.world === this.world) continue;
+      const end = 0.43 + j * 0.064;
+      const u = smooth((this.time - j * 0.045) / (end - j * 0.045));
+      const [x, z, layer] = packed(j, b.side);
+      const p = this.origins[id];
+      const entryY = IDLE.y + b.side * (0.68 + layer * 0.55);
+      // Lift above the rim before crossing it horizontally, then release above the opening.
+      const lift = smooth(u / 0.57),
+        travel = smooth((u - 0.24) / 0.76);
+      b.position.set(
+        lerp(p.x, IDLE.x + x, travel),
+        lerp(p.y, entryY, lift) + 0.36 * Math.sin(Math.PI * travel),
+        lerp(p.z, IDLE.z + z, travel),
+      );
+      if (this.time >= end) {
+        clearMotion(b);
+        enroll(this.world, b);
+        b.wakeUp();
+      }
+    }
+  }
+  poseAt(t) {
+    if (t < 0) {
+      const entering = 1 - smooth(this.time / 0.36);
+      return {
+        ...IDLE,
+        x: IDLE.x + 8.8 * entering,
+        y: IDLE.y + 0.72 * entering,
+        tilt: 0.28 * entering,
+      };
+    }
+    const v = this.variation;
+    if (t < SHAKE_TIME) {
+      const envelope = smooth(t / 0.16) * smooth((SHAKE_TIME - t) / 0.19);
+      const phase = 2 * Math.PI * v.frequency * t + v.phase;
+      return {
+        ...IDLE,
+        x: IDLE.x + v.amplitude * envelope * Math.sin(phase),
+        y: IDLE.y + envelope * (0.17 + 0.105 * Math.sin(phase * 1.12)),
+        z: IDLE.z + 0.225 * envelope * Math.cos(phase * 1.11),
+        tilt: 0.12 * envelope * Math.sin(phase + 0.7),
+      };
+    }
+    const tip = smooth((t - SHAKE_TIME) / TIP_TIME);
+    const tipped = t - SHAKE_TIME - TIP_TIME;
+    const angle = 2.42 * tip + 0.53 * smooth((tipped - 0.54) / 0.5);
+    const retract =
+      this.retractAt === null
+        ? 0
+        : smooth((this.time - this.retractAt) / RETURN_TIME);
+    const sweep = smooth((tipped + 0.12) / 0.98);
+    return {
+      x:
+        lerp(IDLE.x, 0.88, tip) +
+        (v.landingX - 0.88) * sweep +
+        (12.0 - v.landingX) * retract,
+      y:
+        lerp(IDLE.y, 1.83, tip) +
+        0.35 * Math.sin(tip * Math.PI) +
+        1.53 * smooth((tipped - 0.35) / 0.74) +
+        0.62 * retract,
+      z: lerp(IDLE.z, v.z, tip) + v.z * 0.7 * sweep,
+      tilt: angle - 0.3 * retract,
+      scale: SCALE,
+    };
+  }
+  rollingSound() {
+    if (!this.playing) return null;
+    let best = null,
+      energy = 0;
+    for (const c of this.world.contacts) {
+      const b =
+        c.bi.kind === "floor" ? c.bj : c.bj.kind === "floor" ? c.bi : null;
+      if (
+        b?.kind !== "dice" ||
+        b.type !== Body.DYNAMIC ||
+        b.sleepState === Body.SLEEPING
+      )
+        continue;
+      const speed = Math.hypot(b.velocity.x, b.velocity.z),
+        spin = b.angularVelocity.length();
+      const movement = speed + b.side * 0.4 * spin;
+      if (movement <= Math.max(0.15, energy)) continue;
+      energy = movement;
+      best = {
+        material: this.options.material,
+        surface: "felt",
+        mass: b.mass,
+        speed,
+        spin,
+        pan: clamp(b.position.x / 4.22, -1, 1),
+      };
+    }
+    return best;
   }
   advance() {
     if (!this.playing) return null;
     this.time += DT;
-    const t = this.time,
-      last = FIRST + (this.active.length - 1) * SPACING;
-    this.cup = cupPose(t, last);
-    if (t < GATHER) {
-      this.active.forEach((id, j) => {
-        const u = smooth((t - 0.016 * j) / (GATHER - 0.016 * j));
-        const v = this.view[id],
-          p = this.origins[id];
-        const entry = smooth(u / 0.79),
-          sink = smooth((u - 0.72) / 0.28);
-        v.position.set(
-          between(p.x, IDLE.x, entry),
-          between(p.y, IDLE.y + 0.7, entry) +
-            Math.sin(Math.PI * entry) * 0.58 -
-            sink * 1.1,
-          between(p.z, IDLE.z, entry),
-        );
-        v.hidden = sink > 0.63;
-      });
-    } else if (this.released === 0) {
-      for (const id of this.active) this.view[id].hidden = true;
+    const t = this.time - this.loadTime;
+    if (t < 0) this.loadDice();
+    this.phase =
+      t < 0
+        ? "loading"
+        : t < SHAKE_TIME
+          ? "shaking"
+          : this.cup && this.retractAt === null
+            ? "pouring"
+            : "settling";
+    if (this.cup) {
+      const next = this.poseAt(t);
+      driveCup(this.vessel, this.cup, next);
+      this.cup = next;
     }
-    if (
-      this.active.length > 1 &&
-      this.rattles < 2 &&
-      t > GATHER + 0.08 + this.rattles * 0.19
-    ) {
-      this.rattles++;
-      this.onImpact({
-        material: this.options.material,
-        surface: "felt",
-        kind: "dice",
-        speed: 1.45,
-        mass: this.dice[0].mass,
-        pan: -0.4,
-      });
+    // All active dice inside the cup and all exiting dice remain dynamic in this same world.
+    this.engine.step(!this.cup);
+    if (this.cup && t > SHAKE_TIME + TIP_TIME + 0.18) {
+      const clear = this.active.every(
+        (i) => !this.contains(this.dice[i], this.dice[i].side * 0.6),
+      );
+      if (this.retractAt === null && clear) this.retractAt = this.time;
+      if (
+        this.retractAt !== null &&
+        this.time - this.retractAt >= RETURN_TIME
+      ) {
+        remove(this.world, this.vessel);
+        this.cup = null;
+        for (const id of this.active) this.dice[id].allowSleep = true;
+      }
     }
-    while (
-      this.released < this.active.length &&
-      t >= FIRST + this.released * SPACING
-    ) {
-      this.release(this.released++);
-    }
-    if (!this.released) return null;
-    this.engine.step();
-    for (let j = 0; j < this.released; j++) {
-      const i = this.active[j],
-        b = this.dice[i],
-        v = this.view[i];
-      v.position.copy(b.position);
-      v.quaternion.copy(b.quaternion);
-    }
+    this.sync();
     if (this.engine.rolling) return null;
     this.playing = false;
-    this.invalid = this.engine.invalidReason;
-    this.cup = null;
+    this.phase = "ready";
     const invalidIds = [];
     for (const id of this.active) {
       const b = this.dice[id],
@@ -284,27 +443,26 @@ export class CupThrow {
       if (
         b.leftTray ||
         face.alignment < 0.965 ||
-        !insideTray(
-          b.position.x / YACHT_TRAY_SCALE.x,
-          b.position.z / YACHT_TRAY_SCALE.z,
-        )
+        !insideYacht(b.position.x, b.position.z)
       )
         invalidIds.push(id);
-      else this.resolved[id] = face.value;
+      else {
+        this.resolved[id] = face.value;
+        this.tablePoses[id] = snapshot(b);
+      }
     }
     if (invalidIds.length) {
+      this.invalid = this.engine.invalidReason ?? "cocked";
       if (this.recoveries < 2) {
         this.recoveries++;
         this.startPass(invalidIds);
         return null;
       }
       this.pending = invalidIds;
-      return { faces: null, reason: this.invalid ?? "cocked" };
+      return { faces: null, reason: this.invalid };
     }
     this.pending = null;
     this.invalid = null;
-    // Returned dice stay on the upper rail; restore the table counterparts as
-    // soon as all five values are known and hand selection becomes available.
     return { faces: this.resolved.slice(), reason: null };
   }
 }

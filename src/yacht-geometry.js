@@ -1,0 +1,46 @@
+// World coordinates shared by the physical table, its meshes and accessible hit targets.
+import { TRAY, YACHT_TRAY_SCALE } from "./config.js";
+
+export const YACHT_CUP_SCALE = 2.1;
+export const YACHT_RACK = {
+  spacing: 1.35,
+  z: -3.58,
+  floor: 0.54,
+  width: 1.21,
+  depth: 1.21,
+};
+export function rackSlot(i) {
+  return {
+    x: (i - 2) * YACHT_RACK.spacing,
+    y: YACHT_RACK.floor,
+    z: YACHT_RACK.z,
+  };
+}
+
+const halfX = TRAY.x * YACHT_TRAY_SCALE.x;
+const halfZ = TRAY.z * YACHT_TRAY_SCALE.z;
+const corner = 0.62;
+export function yachtFootprint(offset = 0) {
+  const points = [];
+  for (const [x, z, start] of [
+    [1, -1, -90],
+    [1, 1, 0],
+    [-1, 1, 90],
+    [-1, -1, 180],
+  ]) {
+    for (let i = 0; i <= 4; i++) {
+      const a = ((start + (90 * i) / 4) * Math.PI) / 180;
+      points.push([
+        x * (halfX - corner) + Math.cos(a) * (corner + offset),
+        z * (halfZ - corner) + Math.sin(a) * (corner + offset),
+      ]);
+    }
+  }
+  return points;
+}
+
+export function insideYacht(x, z) {
+  const dx = Math.max(0, Math.abs(x) - (halfX - corner));
+  const dz = Math.max(0, Math.abs(z) - (halfZ - corner));
+  return dx * dx + dz * dz <= corner * corner;
+}

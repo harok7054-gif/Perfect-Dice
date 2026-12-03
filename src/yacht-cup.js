@@ -12,7 +12,8 @@ import {
   Vector3,
 } from "three";
 import { surfaceTexture } from "./model.js";
-import { KEY_LIGHT, shadowCenter } from "./shadows.js";
+import { shadowCenter } from "./shadows.js";
+import { YACHT_KEY_LIGHT } from "./yacht-table-model.js";
 
 const parts = [
   {
@@ -77,12 +78,12 @@ const parts = [
   },
 ];
 const finishes = {
-  heel: { color: "#322a29", roughness: 0.4, rgb: [48, 39, 37] },
-  leather: { color: "#62483e", roughness: 0.5, rgb: [76, 56, 49] },
-  collar: { color: "#4c3731", roughness: 0.42, rgb: [66, 47, 40] },
-  welt: { color: "#725143", roughness: 0.34, rgb: [96, 67, 53] },
-  lining: { color: "#4c272a", roughness: 0.95, rgb: [65, 32, 38] },
-  footbed: { color: "#2e1b20", roughness: 1, rgb: [43, 24, 30] },
+  heel: { color: "#242426", roughness: 0.53, rgb: [40, 39, 42] },
+  leather: { color: "#515053", roughness: 0.62, rgb: [54, 53, 56] },
+  collar: { color: "#393639", roughness: 0.5, rgb: [57, 53, 56] },
+  welt: { color: "#4b4848", roughness: 0.47, rgb: [70, 66, 65] },
+  lining: { color: "#d53b3b", roughness: 0.95, rgb: [200, 47, 48] },
+  footbed: { color: "#af2a32", roughness: 1, rgb: [163, 38, 46] },
 };
 const segments = 42;
 const circle = Math.PI * 2;
@@ -115,7 +116,14 @@ export function createYachtCup() {
       roughness,
       envMapIntensity: 0.47,
     });
-    if (finish === "leather") material.map = surfaceTexture("cup-hide");
+    if (finish === "leather") {
+      material.map = material.bumpMap = surfaceTexture("cup-hide");
+      material.map.repeat.set(3, 1.25);
+      material.bumpScale = 0.018;
+    } else if (finish === "lining" || finish === "footbed") {
+      material.bumpMap = surfaceTexture("yacht-felt");
+      material.bumpScale = 0.008;
+    }
     const geometry = new LatheGeometry(
       rings.map(([r, y]) => new Vector2(r, y)),
       segments,
@@ -128,7 +136,7 @@ export function createYachtCup() {
   const stitching = new LineSegments(
     new BufferGeometry().setFromPoints(thread.flat()),
     new LineBasicMaterial({
-      color: "#b39477",
+      color: "#9e544d",
       transparent: true,
       opacity: 0.79,
     }),
@@ -154,25 +162,6 @@ export function cupDepth(table, pose) {
     Math.sin(pose.tilt),
   );
   return table.point(mid)[2];
-}
-
-// Height in the orthographic camera's screen-up direction. Include the rim
-// width after tilting so a close mobile view also frames a full cup.
-export function cupScreenTop(pose, angle, pitch) {
-  const x = -Math.sin(angle) * Math.sin(pitch),
-    y = Math.cos(pitch),
-    z = -Math.cos(angle) * Math.sin(pitch);
-  const c = Math.cos(pose.tilt),
-    s = Math.sin(pose.tilt);
-  const radial = Math.hypot(x * c + y * s, z);
-  const axis = y * c - x * s;
-  return (
-    x * pose.x +
-    y * (pose.y - 0.09) +
-    z * pose.z +
-    (pose.scale ?? 1) *
-      Math.max(0.89 * radial + 0.013 * axis, 0.65 * radial - 1.45 * axis)
-  );
 }
 
 let panels;
@@ -203,12 +192,122 @@ function cupPanels() {
   return panels;
 }
 
-const litFrom = new Vector3(...KEY_LIGHT).normalize();
+const litFrom = new Vector3(...YACHT_KEY_LIGHT).normalize();
 const zAxis = new Vector3(0, 0, 1);
+// Intersections with the cone sections of the lining and the flat padded sole.
+const innerSections = parts
+  .filter((p) => p.finish === "lining" || p.finish === "footbed")
+  .flatMap(({ rings }) =>
+    rings.slice(1).map(([r1, y1], i) => {
+      const [r0, y0] = rings[i];
+      return { r: r0, y: y0, lo: y1, slope: (r1 - r0) / (y1 - y0) };
+    }),
+  )
+  .filter((section) => section.y - section.lo > 0.008);
+function innerHit(p, d) {
+  let nearest = Infinity;
+  if (d.y < 0) {
+    const t = (-1.29 - p.y) / d.y;
+    if (t >= 0 && Math.hypot(p.x + t * d.x, p.z + t * d.z) < 0.543) nearest = t;
+  }
+  for (const { r, y, lo, slope } of innerSections) {
+    const R = r + slope * (p.y - y),
+      v = slope * d.y;
+    const a = d.x * d.x + d.z * d.z - v * v;
+    const b = 2 * (p.x * d.x + p.z * d.z - R * v);
+    const c = p.x * p.x + p.z * p.z - R * R;
+    const det = b * b - 4 * a * c;
+    if (det < 0) continue;
+    const roots =
+      Math.abs(a) < 1e-10
+        ? [-c / b]
+        : [(-b - Math.sqrt(det)) / (2 * a), (-b + Math.sqrt(det)) / (2 * a)];
+    for (const t of roots) {
+      const h = p.y + t * d.y;
+      if (t >= 0 && t < nearest && h >= lo - 0.0001 && h <= y + 0.0001)
+        nearest = t;
+    }
+  }
+  return Number.isFinite(nearest)
+    ? p.clone().addScaledVector(d, nearest)
+    : null;
+}
+// Both support rings project a convex shadow on a horizontal receiver.
+function hull(points) {
+  const sorted = points.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  function chain(sequence) {
+    const result = [];
+    for (const c of sequence) {
+      while (result.length > 1) {
+        const a = result[result.length - 2],
+          b = result[result.length - 1];
+        if ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) > 0)
+          break;
+        result.pop();
+      }
+      result.push(c);
+    }
+    result.pop();
+    return result;
+  }
+  return [...chain(sorted), ...chain(sorted.reverse())];
+}
 
 export class CanvasCup {
   constructor() {
     this.sprite = document.createElement("canvas");
+  }
+  // An enclosed die can only be seen along rays through the open mouth.
+  // Clip its actual moving mesh sprite to the projected opening after painting
+  // the felt lining; the outer wrap and rolled lip stay in front of the dice.
+  clipOpening(table, pose) {
+    const c = Math.cos(pose.tilt),
+      s = Math.sin(pose.tilt);
+    const dir = table.camera.getWorldDirection(new Vector3()).negate();
+    if (dir.y * c - dir.x * s < 0.002) return false;
+    const lip = Array.from({ length: segments }, (_, i) =>
+      table.point(
+        worldPoint(
+          localPoint(0.784, -0.018, (circle * i) / segments),
+          pose,
+          c,
+          s,
+        ),
+      ),
+    );
+    table.path(lip);
+    table.ctx.clip();
+    return true;
+  }
+  contentsShadow(table, pose, item, clear) {
+    const { body, p } = item,
+      ctx = table.ctx;
+    const c = Math.cos(pose.tilt),
+      s = Math.sin(pose.tilt);
+    const dir = litFrom.clone().negate().applyAxisAngle(zAxis, -pose.tilt);
+    const scale = pose.scale ?? 1;
+    const mid = new Vector3(p.x - pose.x, p.y - pose.y, p.z - pose.z)
+      .applyAxisAngle(zAxis, -pose.tilt)
+      .divideScalar(scale);
+    const half = (body.side * 0.46) / scale;
+    const points = [];
+    for (const x of [-half, half])
+      for (const y of [-half, half])
+        for (const z of [-half, half]) {
+          const v = new Vector3(x, y, z)
+            .applyQuaternion(body.quaternion)
+            .applyAxisAngle(zAxis, -pose.tilt)
+            .add(mid);
+          const hit = innerHit(v, dir);
+          if (hit) points.push(table.point(worldPoint(hit, pose, c, s)));
+        }
+    if (points.length < 3) return;
+    ctx.save();
+    ctx.shadowColor = "rgba(38,9,13,.25)";
+    ctx.shadowBlur =
+      (0.05 * table.w) / (table.camera.right - table.camera.left);
+    table.poly(hull(points), clear ? "rgba(50,9,16,.17)" : "rgba(41,6,12,.31)");
+    ctx.restore();
   }
   // The painter's ordering places the cup between the near and far dice.
   // Rotation changes the picture. A translation of the orthographic view or
@@ -260,7 +359,7 @@ export class CanvasCup {
         const pts = pair.map(project);
         patches.push({
           pts,
-          color: "#b39477",
+          color: "#92594f",
           depth: (pts[0][2] + pts[1][2]) / 2 - 0.00012,
         });
       }
@@ -282,6 +381,30 @@ export class CanvasCup {
         ctx.strokeStyle = color;
         ctx.stroke();
       }
+      if (dir.y * c - dir.x * s > 0.025) {
+        // Ambient darkening at the rolled lip gives the deep lining a clean edge.
+        const o = project(localPoint(0, -0.018, 0));
+        const u = project(localPoint(0.784, -0.018, Math.PI / 2));
+        const v = project(localPoint(0.784, -0.018, 0));
+        ctx.save();
+        ctx.transform(
+          u[0] - o[0],
+          u[1] - o[1],
+          v[0] - o[0],
+          v[1] - o[1],
+          o[0],
+          o[1],
+        );
+        const shade = ctx.createRadialGradient(0.1, -0.04, 0.32, 0, 0, 1);
+        shade.addColorStop(0, "rgba(49,5,10,0)");
+        shade.addColorStop(0.76, "rgba(52,6,9,.07)");
+        shade.addColorStop(1, "rgba(39,6,10,.38)");
+        ctx.fillStyle = shade;
+        ctx.beginPath();
+        ctx.arc(0, 0, 1, 0, circle);
+        ctx.fill();
+        ctx.restore();
+      }
     }
     const span = this.sprite.width / table.ratio;
     table.ctx.drawImage(
@@ -293,36 +416,74 @@ export class CanvasCup {
     );
   }
   shadow(table, pose) {
-    const center = worldPoint(
-      new Vector3(0, -0.75, 0),
-      pose,
-      Math.cos(pose.tilt),
-      Math.sin(pose.tilt),
-    );
-    const p = shadowCenter(center, 0);
-    const radius = (pose.scale ?? 1) * 1.38;
-    const org = table.xyz(p.x - radius, 0, p.z - radius);
-    const u = table.xyz(p.x + radius, 0, p.z - radius),
-      v = table.xyz(p.x - radius, 0, p.z + radius);
     const ctx = table.ctx;
-    ctx.save();
-    table.path(table.trayFloor);
-    ctx.clip();
-    if (table.frontMask) ctx.clip(table.frontMask, "evenodd");
-    ctx.transform(
-      u[0] - org[0],
-      u[1] - org[1],
-      v[0] - org[0],
-      v[1] - org[1],
-      org[0],
-      org[1],
-    );
-    const grad = ctx.createRadialGradient(0.5, 0.5, 0.015, 0.5, 0.5, 0.5);
-    grad.addColorStop(0, "rgba(34,12,18,.54)");
-    grad.addColorStop(0.46, "rgba(34,12,18,.34)");
-    grad.addColorStop(1, "rgba(34,12,18,0)");
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 1, 1);
-    ctx.restore();
+    const c = Math.cos(pose.tilt),
+      s = Math.sin(pose.tilt);
+    const silhouette = [];
+    for (const [radius, y] of [
+      [0.884, -0.026],
+      [0.63, -1.407],
+    ]) {
+      for (let i = 0; i < 32; i++) {
+        silhouette.push(
+          worldPoint(localPoint(radius, y, (i * circle) / 32), pose, c, s),
+        );
+      }
+    }
+    const scale = table.w / (table.camera.right - table.camera.left);
+    for (const [receiver, y, opacity] of [
+      ["desk", -0.475, 0.32],
+      ["lip", 0.703, 0.27],
+      ["felt", 0, 0.37],
+    ]) {
+      const outline = hull(
+        silhouette.map((p) => {
+          const hit = shadowCenter(p, y, YACHT_KEY_LIGHT);
+          const [x, z] = table.xyz(hit.x, y, hit.z);
+          return [x, z, Math.max(0, p.y - y)];
+        }),
+      );
+      ctx.save();
+      if (receiver === "desk") {
+        table.path(table.trayOutside);
+        ctx.rect(-1, -1, table.w + 2, table.h + 2);
+        ctx.clip("evenodd");
+      } else if (receiver === "lip") {
+        table.path(table.trayOutside);
+        for (const [i, xy] of table.trayFloor.entries()) {
+          if (i === 0) ctx.moveTo(xy[0], xy[1]);
+          else ctx.lineTo(xy[0], xy[1]);
+        }
+        ctx.closePath();
+        ctx.clip("evenodd");
+      } else {
+        table.path(table.trayFloor);
+        ctx.clip();
+      }
+      const center = outline.reduce(
+        (mean, p) => [
+          mean[0] + p[0] / outline.length,
+          mean[1] + p[1] / outline.length,
+        ],
+        [0, 0],
+      );
+      const layers = 6;
+      const ink = "rgba(47,18,22," + (1 - (1 - opacity) ** (1 / layers)) + ")";
+      for (let i = 0; i < layers; i++) {
+        const spread = 1 - (2 * i) / (layers - 1);
+        table.poly(
+          outline.map(([x, z, height]) => {
+            const dx = x - center[0],
+              dz = z - center[1];
+            const offset =
+              (spread * scale * (0.026 + height * 0.038)) /
+              (Math.hypot(dx, dz) || 1);
+            return [x + dx * offset, z + dz * offset];
+          }),
+          ink,
+        );
+      }
+      ctx.restore();
+    }
   }
 }
