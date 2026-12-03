@@ -1,0 +1,148 @@
+export const MATERIALS = {
+  clear: { label: "반투명 플라스틱", short: "반투명", density: 1180 },
+  solid: { label: "불투명 플라스틱", short: "불투명", density: 1050 },
+  wood: { label: "나무", short: "나무", density: 650 },
+  steel: { label: "철", short: "철", density: 7850 },
+};
+export const SURFACES = {
+  wood: { label: "나무 트레이", full: "나무 다이스 트레이", loss: 0.15 },
+  neoprene: { label: "네오프렌", full: "네오프렌 장패드", loss: 0.46 },
+  felt: { label: "펠트", full: "펠트 소재 깔개", loss: 0.36 },
+  leather: { label: "천연 가죽", full: "천연 가죽", loss: 0.24 },
+  granite: { label: "화강암", full: "화강암 타일", loss: 0.07 },
+};
+export const COLORS = [
+  { hex: "#444548", label: "차콜" },
+  { hex: "#f1f0ec", label: "아이보리" },
+  { hex: "#ff6f61", label: "코럴" },
+  { hex: "#f5df4d", label: "레몬" },
+  { hex: "#86ced2", label: "아쿠아" },
+];
+export const EDGES = {
+  crisp: { label: "각진", radius: 0.035 },
+  soft: { label: "중간", radius: 0.115 },
+  round: { label: "둥근", radius: 0.205 },
+};
+export const DEFAULTS = {
+  material: "clear",
+  color: "#86ced2",
+  shape: "soft",
+  count: 2,
+  surface: "felt",
+};
+export const TRAY = { x: 3.43, z: 2.39, cut: 0.87, wall: 0.29 };
+export const SIDE_METERS = 0.016;
+export const GRAVITY = (9.81 / SIDE_METERS) * 0.25 ** 2;
+export const DT = 1 / 120;
+export const MAX_LIFT = 3.25;
+
+// Each measured quantity would depend on the exact finish and pad thickness.
+// These pairs are tunable representative coefficients [restitution, friction].
+const PAIRS = {
+  clear: {
+    wood: [0.44, 0.32],
+    neoprene: [0.2, 0.8],
+    felt: [0.18, 0.58],
+    leather: [0.3, 0.47],
+    granite: [0.64, 0.26],
+  },
+  solid: {
+    wood: [0.4, 0.35],
+    neoprene: [0.17, 0.84],
+    felt: [0.15, 0.62],
+    leather: [0.26, 0.5],
+    granite: [0.56, 0.3],
+  },
+  wood: {
+    wood: [0.34, 0.43],
+    neoprene: [0.14, 0.78],
+    felt: [0.13, 0.65],
+    leather: [0.23, 0.53],
+    granite: [0.42, 0.4],
+  },
+  steel: {
+    wood: [0.32, 0.28],
+    neoprene: [0.16, 0.75],
+    felt: [0.12, 0.48],
+    leather: [0.21, 0.4],
+    granite: [0.69, 0.22],
+  },
+};
+export const SELF_CONTACT = {
+  clear: [0.46, 0.3],
+  solid: [0.41, 0.34],
+  wood: [0.33, 0.43],
+  steel: [0.59, 0.23],
+};
+export function contactPair(material, surface) {
+  const [restitution, friction] = PAIRS[material][surface];
+  return { restitution, friction };
+}
+export function dieMass(material, shape) {
+  const r = EDGES[shape].radius,
+    core = 1 - 2 * r;
+  const volume =
+    core ** 3 +
+    6 * core ** 2 * r +
+    3 * Math.PI * core * r * r +
+    (4 * Math.PI * r ** 3) / 3;
+  return volume * SIDE_METERS ** 3 * MATERIALS[material].density;
+}
+// World is Y-up. Opposite faces always sum to seven.
+export const FACES = [
+  { value: 1, n: [0, 1, 0] },
+  { value: 6, n: [0, -1, 0] },
+  { value: 2, n: [0, 0, 1] },
+  { value: 5, n: [0, 0, -1] },
+  { value: 3, n: [1, 0, 0] },
+  { value: 4, n: [-1, 0, 0] },
+];
+export const PIPS = {
+  1: [[0, 0]],
+  2: [
+    [-1, 1],
+    [1, -1],
+  ],
+  3: [
+    [-1, 1],
+    [0, 0],
+    [1, -1],
+  ],
+  4: [
+    [-1, 1],
+    [1, 1],
+    [-1, -1],
+    [1, -1],
+  ],
+  5: [
+    [-1, 1],
+    [1, 1],
+    [0, 0],
+    [-1, -1],
+    [1, -1],
+  ],
+  6: [
+    [-1, 1],
+    [1, 1],
+    [-1, 0],
+    [1, 0],
+    [-1, -1],
+    [1, -1],
+  ],
+};
+export function footprint(offset = 0) {
+  const x = TRAY.x + offset,
+    z = TRAY.z + offset,
+    c = TRAY.cut + (2 - Math.SQRT2) * offset;
+  return [
+    [-x + c, -z],
+    [x - c, -z],
+    [x, -z + c],
+    [x, z - c],
+    [x - c, z],
+    [-x + c, z],
+    [-x, z - c],
+    [-x, -z + c],
+  ];
+}
+export const clamp = (n, a, b) => Math.min(b, Math.max(a, n));
