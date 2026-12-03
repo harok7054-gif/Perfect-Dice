@@ -56,6 +56,11 @@ test("hosted installation can reopen the page and icons with the network disconn
   };
   const self = {
     registration: { scope },
+    navigator: {
+      get onLine() {
+        return !offline;
+      },
+    },
     skipWaiting: async () => {},
     clients: { claim: async () => {} },
     addEventListener: (type, fn) => handlers.set(type, fn),
@@ -65,6 +70,7 @@ test("hosted installation can reopen the page and icons with the network disconn
     caches,
     fetch,
     Request,
+    Response,
     URL,
     Error,
   });
@@ -81,6 +87,15 @@ test("hosted installation can reopen the page and icons with the network disconn
     },
   });
   await task;
+  // Online root navigation remains native to the host, including authentication.
+  let intercepted = false;
+  handlers.get("fetch")({
+    request: { url: scope, method: "GET", mode: "navigate" },
+    respondWith: () => {
+      intercepted = true;
+    },
+  });
+  assert.equal(intercepted, false);
   offline = true;
   for (const path of [
     "",
@@ -97,6 +112,13 @@ test("hosted installation can reopen the page and icons with the network disconn
     });
     const response = await task;
     assert.equal(response.status, 200);
+    if (path === "" || path === "index.html") {
+      assert.equal(response.redirected, false);
+      assert.equal(
+        response.headers.get("Content-Type"),
+        "text/html; charset=utf-8",
+      );
+    }
     const data = Buffer.from(await response.arrayBuffer());
     assert.deepEqual(
       data,

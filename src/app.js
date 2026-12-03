@@ -351,6 +351,7 @@ host.addEventListener("pointercancel", (e) => endPointer(e, true));
 host.addEventListener("lostpointercapture", (e) => endPointer(e, true));
 host.addEventListener("pointerleave", () => host.classList.remove("is-die"));
 function musicUI(on) {
+  $("music").setAttribute("aria-label", on ? "음악 켜짐" : "음악 꺼짐");
   $("music").setAttribute("aria-pressed", String(on));
   $("music-label").textContent = on ? "음악 켜짐" : "음악 꺼짐";
   $("music").title = on ? "배경음악 끄기" : "배경음악 켜기";

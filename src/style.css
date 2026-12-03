@@ -1206,3 +1206,29 @@ button[aria-pressed="true"] {
     margin-left: 2px;
   }
 }
+
+.brand,
+.top-btn {
+  white-space: nowrap;
+}
+@media (max-width: 520px) {
+  .top-actions {
+    gap: 7px;
+  }
+  .top-btn {
+    width: 35px;
+    height: 35px;
+    padding: 0;
+    justify-content: center;
+    border: 1px solid #d9e3d6;
+    border-radius: 10px;
+    background: #f8faf5;
+  }
+  .top-btn span,
+  .nav-divider {
+    display: none;
+  }
+  .brand {
+    flex-shrink: 0;
+  }
+}

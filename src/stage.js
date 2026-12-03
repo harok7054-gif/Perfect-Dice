@@ -1,6 +1,11 @@
 import * as THREE from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { buildDice, createTray, shadowStamp } from "./model.js";
+import {
+  buildDice,
+  createTray,
+  shadowStamp,
+  trayShadowStamp,
+} from "./model.js";
 import { CanvasTable } from "./canvas-table.js";
 import { clamp } from "./config.js";
 
@@ -72,7 +77,7 @@ export class Stage {
     r.setClearColor(0x000000, 0);
     r.outputColorSpace = THREE.SRGBColorSpace;
     r.toneMapping = THREE.ACESFilmicToneMapping;
-    r.toneMappingExposure = 1.01;
+    r.toneMappingExposure = 0.9;
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFSoftShadowMap;
     this.scene = new THREE.Scene();
@@ -82,8 +87,8 @@ export class Stage {
     this.scene.environment = this.environment.texture;
     room.dispose();
     pmrem.dispose();
-    this.scene.add(new THREE.HemisphereLight("#fffff4", "#8c9c91", 1.45));
-    const light = new THREE.DirectionalLight("#fff7df", 2.35);
+    this.scene.add(new THREE.HemisphereLight("#fffff4", "#8c9c91", 0.84));
+    const light = new THREE.DirectionalLight("#fff7df", 1.65);
     light.position.set(-3.7, 9, 4.1);
     light.castShadow = true;
     light.shadow.mapSize.set(1024, 1024);
@@ -98,32 +103,24 @@ export class Stage {
     light.shadow.normalBias = 0.012;
     light.shadow.bias = -0.0005;
     this.scene.add(light);
-    const rim = new THREE.DirectionalLight("#d0efff", 1.0);
+    const rim = new THREE.DirectionalLight("#d0efff", 0.65);
     rim.position.set(4, 5, -5);
     this.scene.add(rim);
     this.tray = createTray();
     this.scene.add(this.tray.group);
-    const receiver = new THREE.Mesh(
-      new THREE.PlaneGeometry(200, 200),
-      new THREE.ShadowMaterial({ opacity: 0.18, depthWrite: false }),
-    );
-    receiver.rotation.x = -Math.PI / 2;
-    receiver.position.y = -0.233;
-    receiver.receiveShadow = true;
-    this.scene.add(receiver);
     this.shadowTexture = shadowStamp();
     const occlusion = new THREE.Mesh(
       new THREE.PlaneGeometry(1, 1),
       new THREE.MeshBasicMaterial({
-        map: this.shadowTexture,
+        map: trayShadowStamp(),
         transparent: true,
-        opacity: 0.55,
+        opacity: 0.74,
         depthWrite: false,
       }),
     );
     occlusion.rotation.x = -Math.PI / 2;
-    occlusion.scale.set(8.3, 6.15, 1);
-    occlusion.position.set(0.16, -0.228, 0.15);
+    occlusion.scale.set(8.8, 6.6, 1);
+    occlusion.position.set(0.09, -0.23, 0.1);
     this.scene.add(occlusion);
   }
   configure(options, bodies) {

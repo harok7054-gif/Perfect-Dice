@@ -1,7 +1,7 @@
 // A downloaded file runs directly. This cache serves the separately hosted app
 // when it is reopened offline through its original HTTPS address.
 const prefix = "perfect-dice:" + self.registration.scope + ":";
-const version = prefix + "dddc8950b96592c1";
+const version = prefix + "5cd025664dbf9e1b";
 const urls = [
   "index.html",
   "manifest.webmanifest",
@@ -23,7 +23,14 @@ self.addEventListener("install", (event) => {
         )
       )
         throw Error("Incomplete app shell");
-      await cache.put(absolute("index.html"), page);
+      // An authenticated host can return a redirected response. Cache a clean
+      // document so its redirect metadata never leaks into an offline navigation.
+      await cache.put(
+        absolute("index.html"),
+        new Response(await page.arrayBuffer(), {
+          headers: { "Content-Type": "text/html; charset=utf-8" },
+        }),
+      );
       await cache.addAll(urls.slice(1).map(absolute));
       await self.skipWaiting();
     })(),
@@ -46,10 +53,25 @@ self.addEventListener("fetch", (event) => {
   const index =
     url.href === absolute("") || url.href === absolute("index.html");
   if (!index && !urls.some((path) => absolute(path) === url.href)) return;
+  const root = url.href === absolute("");
+  // Let the browser handle normal online entry, including hosting sign-in.
+  // Installed apps start at index.html. A disconnected root can use the same shell.
+  if (root && event.request.mode === "navigate" && self.navigator.onLine)
+    return;
   const key = index ? absolute("index.html") : url.href;
   event.respondWith(
     (async () => {
-      const match = await (await caches.open(version)).match(key);
+      if (index && self.navigator.onLine) {
+        try {
+          const live = await fetch(event.request);
+          if (live.status < 500) return live;
+        } catch {
+          /* Fall back when the local link is up but the origin is unreachable. */
+        }
+      }
+      const match = await (
+        await caches.open(version)
+      ).match(key, { ignoreVary: true });
       return match || fetch(event.request);
     })(),
   );

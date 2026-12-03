@@ -165,11 +165,13 @@ export function buildDice(options) {
     envMapIntensity: 0.85,
   });
   if (id === "clear") {
-    mat.transmission = 0.6;
+    mat.transmission = 0.68;
+    mat.color.multiplyScalar(0.78);
+    mat.envMapIntensity = 0.7;
     mat.ior = 1.49;
     mat.thickness = 0.94;
     mat.attenuationColor.set(color);
-    mat.attenuationDistance = 1.24;
+    mat.attenuationDistance = 0.89;
     mat.clearcoat = 1;
     mat.clearcoatRoughness = 0.11;
     mat.roughness = 0.115;
@@ -195,9 +197,9 @@ export function buildDice(options) {
   const group = new THREE.Group(),
     body = new THREE.Mesh(g.shell, mat),
     pips = new THREE.Mesh(g.pips, ink);
-  body.castShadow = true;
+  body.castShadow = id !== "clear";
   body.receiveShadow = true;
-  pips.castShadow = true;
+  pips.castShadow = id !== "clear";
   group.add(body, pips);
   return group;
 }
@@ -245,12 +247,14 @@ function surfaceGeometry() {
 export function createTray() {
   const group = new THREE.Group();
   const timber = new THREE.MeshStandardMaterial({
-    color: "#c19a73",
+    color: "#b99877",
+    envMapIntensity: 0.28,
     map: surfaceTexture("wood"),
     roughness: 0.43,
   });
   const polished = new THREE.MeshStandardMaterial({
-    color: "#f4d2a5",
+    color: "#d2b18d",
+    envMapIntensity: 0.32,
     map: surfaceTexture("wood"),
     roughness: 0.36,
   });
@@ -306,10 +310,34 @@ export function createTray() {
     );
   const floor = new THREE.Mesh(
     surfaceGeometry(),
-    new THREE.MeshStandardMaterial({ roughness: 0.93 }),
+    new THREE.MeshStandardMaterial({ roughness: 0.93, envMapIntensity: 0.27 }),
   );
   floor.receiveShadow = true;
   group.add(floor);
+  const borderShade = band(
+    -0.18,
+    0.002,
+    0,
+    0.002,
+    new THREE.MeshBasicMaterial({
+      color: "#1b352c",
+      vertexColors: true,
+      transparent: true,
+      depthWrite: false,
+    }),
+  );
+  const gradient = [];
+  for (let side = 0; side < 8; side++) {
+    for (const alpha of [0, 0, 0.32, 0, 0.32, 0.32])
+      gradient.push(1, 1, 1, alpha);
+  }
+  borderShade.geometry.setAttribute(
+    "color",
+    new THREE.Float32BufferAttribute(gradient, 4),
+  );
+  borderShade.castShadow = false;
+  borderShade.receiveShadow = false;
+  group.add(borderShade);
   const stitching = new THREE.Group();
   const stitchMat = new THREE.LineDashedMaterial({
     color: "#c4c1a2",
@@ -337,7 +365,7 @@ export function createTray() {
     group,
     setSurface(key) {
       floor.material.map = surfaceTexture(key);
-      floor.material.color.set("#ffffff");
+      floor.material.color.set(key === "felt" ? "#c1c9bd" : "#e3e4db");
       floor.material.roughness = {
         wood: 0.42,
         granite: 0.36,
@@ -360,5 +388,27 @@ export function shadowStamp() {
   grad.addColorStop(1, "rgba(24,35,28,0)");
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(c);
+}
+
+// A softly lit contact shadow follows the octagonal tray, including between corners.
+export function trayShadowStamp() {
+  const c = document.createElement("canvas");
+  c.width = 512;
+  c.height = 384;
+  const ctx = c.getContext("2d");
+  ctx.fillStyle = "rgba(29,49,36,.34)";
+  ctx.shadowBlur = 15;
+  ctx.shadowColor = "rgba(27,43,33,.77)";
+  const points = footprint(0.235);
+  ctx.beginPath();
+  points.forEach(([x, z], i) => {
+    const u = (0.5 + x / 8.8) * c.width,
+      v = (0.5 + z / 6.6) * c.height;
+    if (i === 0) ctx.moveTo(u, v);
+    else ctx.lineTo(u, v);
+  });
+  ctx.closePath();
+  ctx.fill();
   return new THREE.CanvasTexture(c);
 }
