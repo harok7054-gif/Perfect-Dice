@@ -11,8 +11,13 @@ import {
 } from "./config.js";
 import { DiceTable } from "./physics.js";
 import { DiceAudio } from "./audio.js";
+import { setupFullscreen } from "./fullscreen.js";
 import { Stage } from "./stage.js";
 import { textureTile } from "./textures.js";
+
+// The hosted page has a small account control at the bottom-right.
+if (location.hostname.endsWith(".chatgpt.site"))
+  document.documentElement.classList.add("hosted-site");
 
 const $ = (id) => document.getElementById(id);
 const icon = (id) =>
@@ -119,7 +124,9 @@ function controls() {
     b.disabled = simulation.rolling;
     b.querySelector("span").textContent = simulation.rolling
       ? "굴리는 중…"
-      : "주사위 던지기";
+      : simulation.invalidReason
+        ? "다시 던지기"
+        : "주사위 던지기";
   });
 }
 function status(text, busy = false) {
@@ -128,6 +135,8 @@ function status(text, busy = false) {
 }
 function clearPop() {
   clearTimeout(resultTimer);
+  $("retry-notice").hidden = true;
+  $("retry-notice").textContent = "";
   $("result-pop").hidden = true;
 }
 function clearDrag() {
@@ -140,7 +149,9 @@ function clearDrag() {
 }
 function reconfigure(fresh = false) {
   const poses =
-    !fresh && settings.count === simulation.bodies.length
+    !fresh &&
+    !simulation.invalidReason &&
+    settings.count === simulation.bodies.length
       ? simulation.bodies.map((b) => ({
           p: b.position.clone(),
           q: b.quaternion.clone(),
@@ -187,7 +198,17 @@ function showResult(values) {
   controls();
   resultTimer = setTimeout(() => {
     $("result-pop").hidden = true;
-  }, 4000);
+  }, 2000);
+}
+function showInvalid() {
+  const out = simulation.invalidReason === "out";
+  const notice = $("retry-notice");
+  notice.hidden = false;
+  notice.textContent = out
+    ? "주사위가 나갔습니다. 다시 던지세요"
+    : "주사위가 비스듬히 멈췄습니다. 다시 던지세요";
+  status(out ? "트레이 이탈" : "재투척");
+  controls();
 }
 function frame(now) {
   loop = 0;
@@ -201,13 +222,15 @@ function frame(now) {
   }
   stage.sync(simulation.bodies, null);
   if (result) showResult(result);
-  else loop = requestAnimationFrame(frame);
+  else if (simulation.rolling) loop = requestAnimationFrame(frame);
+  else if (simulation.invalidReason) showInvalid();
 }
-function roll(args) {
+function roll(args = {}) {
   if (simulation.rolling || $("how").open) return;
   audio.unlock();
   clearPop();
-  if (!simulation.launch(args)) return;
+  if (!simulation.launch({ height: 1 + Math.random() * 0.5, ...args })) return;
+  stage.sync(simulation.bodies, null);
   status("굴리는 중", true);
   controls();
   carry = 0;
@@ -218,7 +241,12 @@ document.querySelectorAll("[data-roll]").forEach(
   (b) =>
     (b.onclick = () => {
       clearDrag();
-      roll({ height: 1.55 + Math.random() * 0.9 });
+      if (b.classList.contains("mobile-roll")) {
+        const rect = $("table-view").getBoundingClientRect();
+        if (rect.top < 0 || rect.bottom > window.innerHeight)
+          $("table-view").scrollIntoView({ block: "center" });
+      }
+      roll();
     }),
 );
 function zoom(value) {
@@ -230,6 +258,7 @@ function zoom(value) {
 $("zoom-in").onclick = () => zoom(Math.round(stage.view.zoom * 10 + 1) / 10);
 $("zoom-out").onclick = () => zoom(Math.round(stage.view.zoom * 10 - 1) / 10);
 const host = $("stage");
+setupFullscreen($("table-view"), $("fullscreen"), clearDrag);
 host.addEventListener(
   "wheel",
   (e) => {
@@ -262,7 +291,10 @@ host.addEventListener("pointerdown", (e) => {
     stage.sync(simulation.bodies, null);
     return;
   }
-  const index = simulation.rolling ? null : stage.hit(p.x, p.y);
+  const index =
+    simulation.rolling || simulation.invalidReason
+      ? null
+      : stage.hit(p.x, p.y, e.pointerType === "touch");
   if (index === null) {
     startOrbit(p);
     return;
@@ -287,7 +319,9 @@ host.addEventListener("pointermove", (e) => {
     if (!pointers.size && e.pointerType === "mouse")
       host.classList.toggle(
         "is-die",
-        !simulation.rolling && stage.hit(p.x, p.y) !== null,
+        !simulation.rolling &&
+          !simulation.invalidReason &&
+          stage.hit(p.x, p.y) !== null,
       );
     return;
   }
@@ -340,7 +374,7 @@ function endPointer(e, cancel) {
     );
     roll({
       index: d.index,
-      height: d.moved ? d.height : 1.65 + Math.random() * 0.65,
+      height: d.moved ? d.height : 1 + Math.random() * 0.5,
       held: d.held,
       ...travel,
     });
@@ -403,7 +437,7 @@ document.addEventListener("keydown", (e) => {
   if (e.code === "Space" && !e.target.closest("button,input,textarea,select")) {
     e.preventDefault();
     clearDrag();
-    roll({ height: 1.55 + Math.random() * 0.9 });
+    roll();
   } else if (e.target === host) {
     const movement = {
       ArrowLeft: [-9, 0],

@@ -7,7 +7,7 @@ import {
   trayShadowStamp,
 } from "./model.js";
 import { CanvasTable } from "./canvas-table.js";
-import { clamp } from "./config.js";
+import { clamp, insideTray, TRAY } from "./config.js";
 
 const HOME = { angle: 0.27, pitch: 0.72, zoom: 1 };
 export class Stage {
@@ -223,7 +223,7 @@ export class Stage {
       z: -dx * Math.sin(angle) + dy * Math.cos(angle),
     };
   }
-  hit(clientX, clientY) {
+  hit(clientX, clientY, touch = false) {
     const rect = this.host.getBoundingClientRect();
     this.ray.setFromCamera(
       new THREE.Vector2(
@@ -250,6 +250,19 @@ export class Stage {
         }
       }
     });
+    if (picked === null && touch) {
+      let nearest = 24;
+      this.bodies.forEach((body, i) => {
+        const p = new THREE.Vector3().copy(body.position).project(this.camera);
+        const x = rect.left + ((p.x + 1) * rect.width) / 2;
+        const y = rect.top + ((1 - p.y) * rect.height) / 2;
+        const d = Math.hypot(clientX - x, clientY - y);
+        if (d < nearest) {
+          nearest = d;
+          picked = i;
+        }
+      });
+    }
     return picked;
   }
   sync(bodies, held) {
@@ -262,13 +275,16 @@ export class Stage {
         m.position.copy(b.position);
         m.quaternion.copy(b.quaternion);
         if (held?.index === i) m.position.y += held.height;
-        const lift = Math.max(0, m.position.y - 0.5),
+        const groundY = insideTray(b.position.x, b.position.z, TRAY.outer)
+          ? 0
+          : TRAY.base;
+        const lift = Math.max(0, m.position.y - groundY - 0.5),
           s = this.shadows[i],
           size = 1.53 + lift * 0.3;
         s.scale.set(size, size, 1);
         s.position.set(
           b.position.x + 0.045 + 0.1 * lift,
-          0.009,
+          groundY + 0.009,
           b.position.z - 0.02 - 0.06 * lift,
         );
         s.material.opacity = 0.59 / (1 + lift * 1.5);

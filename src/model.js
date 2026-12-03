@@ -1,7 +1,15 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { FACES, PIPS, EDGES, footprint } from "./config.js";
+import {
+  FACES,
+  PIPS,
+  EDGES,
+  TRAY,
+  PIP_RADIUS,
+  pipStyle,
+  footprint,
+} from "./config.js";
 import { textureTile } from "./textures.js";
 
 const shapes = new Map(),
@@ -84,8 +92,9 @@ function diceGeometry(shape) {
     }
   }
   const shell = [geometry(pos, uv, norm)],
-    bowls = [];
-  const pipRadius = 0.073,
+    bowls = [],
+    outlines = [];
+  const pipRadius = PIP_RADIUS,
     spread = 0.204;
   FACES.forEach((face, f) => {
     const n = vector(face.n);
@@ -138,6 +147,11 @@ function diceGeometry(shape) {
           push(k + 1, j);
         }
       bowls.push(geometry(p, u, nn).applyMatrix4(m));
+      outlines.push(
+        new THREE.RingGeometry(pipRadius * 0.85, pipRadius, steps)
+          .translate(cx, cy, 0.0004)
+          .applyMatrix4(m),
+      );
     }
     const flat = new THREE.ShapeGeometry(outline, 16).toNonIndexed();
     const faceUv = flat.attributes.uv;
@@ -148,10 +162,12 @@ function diceGeometry(shape) {
   const result = {
     shell: mergeGeometries(shell),
     pips: mergeGeometries(bowls),
+    rims: mergeGeometries(outlines),
   };
   rounded.dispose();
   shell.forEach((g) => g.dispose());
   bowls.forEach((g) => g.dispose());
+  outlines.forEach((g) => g.dispose());
   shapes.set(shape, result);
   return result;
 }
@@ -188,19 +204,27 @@ export function buildDice(options) {
     mat.roughness = 0.6;
     mat.clearcoat = 0.12;
   }
-  const darkPips = ["#f1f0ec", "#f5df4d"].includes(color) && id !== "wood";
+  const palette = pipStyle(color);
   const ink = new THREE.MeshStandardMaterial({
-    color: darkPips ? "#333e3a" : "#fff8df",
-    roughness: 0.35,
-    metalness: 0.06,
+    color: palette.pip,
+    emissive: palette.pip,
+    emissiveIntensity: 0.22,
+    roughness: 0.92,
+    metalness: 0,
+    envMapIntensity: 0.1,
+  });
+  const keyline = new THREE.MeshBasicMaterial({
+    color: palette.rim,
+    toneMapped: false,
   });
   const group = new THREE.Group(),
     body = new THREE.Mesh(g.shell, mat),
-    pips = new THREE.Mesh(g.pips, ink);
+    pips = new THREE.Mesh(g.pips, ink),
+    rims = new THREE.Mesh(g.rims, keyline);
   body.castShadow = id !== "clear";
   body.receiveShadow = true;
   pips.castShadow = id !== "clear";
-  group.add(body, pips);
+  group.add(body, pips, rims);
   return group;
 }
 function band(inner, outer, y0, y1, mat) {
@@ -273,15 +297,15 @@ export function createTray() {
     [0.035, 0.215],
     [0.054, 0.262],
     [0.08, 0.283],
-    [0.155, 0.286],
-    [0.168, 0.286],
+    [0.155, TRAY.wall],
+    [0.168, TRAY.wall],
     [0.23, 0.283],
     [0.26, 0.263],
-    [0.273, 0.229],
-    [0.273, -0.145],
+    [TRAY.outer, 0.229],
+    [TRAY.outer, -0.145],
     [0.258, -0.172],
     [0.255, -0.199],
-    [0.23, -0.226],
+    [0.23, TRAY.base],
   ];
   const mats = [
     timber,

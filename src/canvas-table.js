@@ -3,7 +3,17 @@
 import { Vector3, Quaternion } from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { frameAxes } from "./model.js";
-import { FACES, PIPS, EDGES, footprint, clamp } from "./config.js";
+import {
+  FACES,
+  PIPS,
+  EDGES,
+  TRAY,
+  PIP_RADIUS,
+  pipStyle,
+  insideTray,
+  footprint,
+  clamp,
+} from "./config.js";
 import { textureTile } from "./textures.js";
 
 const geometryCache = new Map();
@@ -227,15 +237,19 @@ export class CanvasTable {
       .map((b, i) => {
         const p = new Vector3().copy(b.position);
         if (held?.index === i) p.y += held.height;
-        const lift = Math.max(0, p.y - 0.5),
+        const inside = insideTray(p.x, p.z, TRAY.outer);
+        const groundY = inside ? 0 : TRAY.base;
+        const lift = Math.max(0, p.y - groundY - 0.5),
           shadowCenter = this.xyz(
             p.x + 0.065 + lift * 0.1,
-            0.01,
+            groundY + 0.01,
             p.z + 0.06 + lift * 0.06,
           );
         ctx.save();
-        this.path(trayFloor);
-        ctx.clip();
+        if (inside) {
+          this.path(trayFloor);
+          ctx.clip();
+        }
         ctx.translate(...shadowCenter.slice(0, 2));
         ctx.scale(
           1,
@@ -410,14 +424,13 @@ export class CanvasTable {
         this.texture("wood", pts, pts[3], pts[2], pts[0]);
         this.poly(pts, "rgba(" + base.join(",") + ",.25)");
       }
-      const dark =
-        ["#f1f0ec", "#f5df4d"].includes(options.color) && type !== "wood";
+      const palette = pipStyle(options.color);
       for (const [col, row] of PIPS[face.value]) {
         const x = col * 0.204,
           y = row * 0.204,
           c = at(x, y),
-          px = at(x + 0.074, y),
-          py = at(x, y + 0.074);
+          px = at(x + PIP_RADIUS, y),
+          py = at(x, y + PIP_RADIUS);
         ctx.save();
         ctx.transform(
           px[0] - c[0],
@@ -427,13 +440,13 @@ export class CanvasTable {
           c[0],
           c[1],
         );
-        const ink = ctx.createLinearGradient(-0.5, 0.9, 0.4, -0.8);
-        ink.addColorStop(0, dark ? "#142322" : "#8caca1");
-        ink.addColorStop(0.47, dark ? "#2c3938" : "#eeeeda");
-        ink.addColorStop(1, dark ? "#515752" : "#fffce9");
-        ctx.fillStyle = ink;
+        ctx.fillStyle = palette.rim;
         ctx.beginPath();
         ctx.arc(0, 0, 1, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = palette.pip;
+        ctx.beginPath();
+        ctx.arc(0, 0, 0.85, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       }

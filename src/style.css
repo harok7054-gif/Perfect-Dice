@@ -987,7 +987,7 @@ button[aria-pressed="true"] {
     right: 14px;
   }
 }
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-width: 1000px) and (max-height: 520px) {
   .topbar {
     height: 61px;
   }
@@ -1196,7 +1196,7 @@ button[aria-pressed="true"] {
   outline: 2px solid #477e60;
   outline-offset: 2px;
 }
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-width: 1000px) and (max-height: 520px) {
   .last {
     width: 100%;
     flex-wrap: wrap;
@@ -1230,5 +1230,193 @@ button[aria-pressed="true"] {
   }
   .brand {
     flex-shrink: 0;
+  }
+}
+
+.view-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.view-toggle {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid #c8d7c6;
+  border-radius: 10px;
+  color: #385644;
+  background: #f6faf3ed;
+  pointer-events: auto;
+}
+.view-toggle .icon {
+  width: 17px;
+  height: 17px;
+}
+.view-toggle:hover {
+  background: #e0ecdf;
+}
+.mobile-actions,
+.expanded-roll,
+.touch-hint {
+  display: none;
+}
+.retry-notice {
+  position: absolute;
+  z-index: 2;
+  left: 50%;
+  top: 47%;
+  transform: translate(-50%, -50%);
+  width: max-content;
+  max-width: calc(100% - 38px);
+  border: 1px solid #d9c8a5;
+  border-radius: 13px;
+  padding: 13px 17px;
+  color: #5c4223;
+  background: #fff9eefa;
+  box-shadow: 0 4px 16px #31271c22;
+  font-weight: 650;
+  font-size: 14px;
+  text-align: center;
+  pointer-events: none;
+}
+.table-expanded,
+.table-expanded body {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+.table-expanded .topbar,
+.table-expanded .intro,
+.table-expanded .settings,
+.table-expanded .mobile-actions,
+.table-expanded .surface-card,
+.table-expanded .last {
+  display: none;
+}
+.stage-card.expanded {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+  margin: 0;
+}
+.stage-card.expanded .stage-top,
+.stage-card.expanded .stage-tools {
+  left: max(16px, env(safe-area-inset-left));
+  right: max(16px, env(safe-area-inset-right));
+}
+.stage-card.expanded .stage-top {
+  top: max(12px, env(safe-area-inset-top));
+}
+.stage-card.expanded .stage-tools {
+  bottom: max(14px, env(safe-area-inset-bottom));
+}
+.stage-card.expanded .expanded-roll {
+  display: flex;
+  width: auto;
+  padding: 0 26px;
+  pointer-events: auto;
+}
+@media (max-width: 760px),
+  (pointer: coarse),
+  (max-width: 1000px) and (max-height: 520px) {
+  .view-toggle,
+  .top-btn,
+  .stepper button,
+  .zoom button,
+  .round-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .zoom {
+    height: 46px;
+  }
+  .edge-btn,
+  .offline,
+  .brand {
+    min-height: 44px;
+  }
+  .mouse-hint {
+    display: none;
+  }
+  .touch-hint {
+    display: inline;
+  }
+  .color-btn {
+    width: 44px;
+    height: 44px;
+    border: 5px solid transparent;
+    background-clip: padding-box;
+  }
+  .color-btn[aria-pressed="true"]:after {
+    inset: -4px;
+  }
+  .colors {
+    gap: 5px;
+  }
+}
+@media (max-width: 760px), (max-width: 1000px) and (max-height: 520px) {
+  .studio {
+    padding-bottom: calc(85px + env(safe-area-inset-bottom));
+  }
+  .mobile-actions {
+    display: block;
+    position: fixed;
+    z-index: 8;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: 8px max(16px, env(safe-area-inset-right))
+      max(8px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    border-top: 1px solid #d9e3d6;
+    background: #f7faf4f5;
+  }
+  .mobile-roll {
+    min-height: 48px;
+  }
+  .stage-top {
+    top: 9px;
+  }
+  .stage-tools {
+    bottom: 8px;
+  }
+  .stage-card.expanded .orbit-hint {
+    display: none;
+  }
+  .stage-card.expanded .expanded-roll {
+    min-height: 46px;
+    padding: 0 16px;
+  }
+  dialog {
+    max-height: calc(100dvh - 28px);
+    overflow-y: auto;
+  }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  .stage-card.expanded .stage-top {
+    top: max(5px, env(safe-area-inset-top));
+  }
+  .stage-card.expanded .stage-tools {
+    bottom: max(5px, env(safe-area-inset-bottom));
+  }
+}
+
+@media (max-width: 760px), (max-width: 1000px) and (max-height: 520px) {
+  .hosted-site .mobile-actions {
+    padding-bottom: max(46px, calc(8px + env(safe-area-inset-bottom)));
+  }
+  .hosted-site .studio {
+    padding-bottom: calc(122px + env(safe-area-inset-bottom));
+  }
+  .hosted-site.table-expanded
+    .stage-card.expanded:not(:fullscreen)
+    .stage-tools {
+    bottom: max(46px, env(safe-area-inset-bottom));
   }
 }

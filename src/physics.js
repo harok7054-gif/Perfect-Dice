@@ -5,7 +5,7 @@ import {
   Vec3,
   Quaternion,
   ConvexPolyhedron,
-  Box,
+  Plane,
   Material,
   ContactMaterial,
 } from "cannon-es";
@@ -20,6 +20,7 @@ import {
   SELF_CONTACT,
   clamp,
   footprint,
+  insideTray,
   dieMass,
   contactPair,
 } from "./config.js";
@@ -117,12 +118,84 @@ function roundedHull(shape) {
   return hull;
 }
 
+// Center each static convex piece before orienting its faces. Neighbouring rim
+// segments share their exact end plane, including the four diagonal corners.
+function staticConvex(points, faces, material, kind) {
+  const center = new Vec3();
+  for (const p of points) center.vadd(p, center);
+  center.scale(1 / points.length, center);
+  const vertices = points.map((p) => p.vsub(center));
+  for (const face of faces) {
+    const [a, b, c] = face.map((i) => vertices[i]);
+    if (b.vsub(a).cross(c.vsub(a)).dot(a) < 0) face.reverse();
+  }
+  const body = new Body({
+    material,
+    position: center,
+    shape: new ConvexPolyhedron({ vertices, faces }),
+  });
+  body.kind = kind;
+  return body;
+}
+
+function prism(pointsA, pointsB, material, kind) {
+  const n = pointsA.length;
+  const first = Array.from({ length: n }, (_, i) => i);
+  const faces = [
+    first.slice(),
+    first.map((i) => n + i),
+    ...first.map((i) => {
+      const j = (i + 1) % n;
+      return [i, j, j + n, i + n];
+    }),
+  ];
+  return staticConvex([...pointsA, ...pointsB], faces, material, kind);
+}
+
+function addTray(world, floorMaterial, railMaterial) {
+  const floor = footprint(0.001);
+  const layer = (y) => floor.map(([x, z]) => new Vec3(x, y, z));
+  world.addBody(prism(layer(TRAY.base), layer(0), floorMaterial, "floor"));
+  const profile = [
+    [0, TRAY.base],
+    [0, 0.005],
+    [0.035, 0.215],
+    [0.054, 0.262],
+    [0.08, TRAY.wall],
+    [0.23, TRAY.wall],
+    [0.26, 0.263],
+    [TRAY.outer, 0.229],
+    [TRAY.outer, TRAY.base],
+  ];
+  const rings = profile.map(([offset, y]) =>
+    footprint(offset).map(([x, z]) => new Vec3(x, y, z)),
+  );
+  for (let i = 0; i < floor.length; i++) {
+    world.addBody(
+      prism(
+        rings.map((r) => r[i]),
+        rings.map((r) => r[(i + 1) % floor.length]),
+        railMaterial,
+        "wall",
+      ),
+    );
+  }
+  const desk = new Body({
+    material: railMaterial,
+    shape: new Plane(),
+    position: new Vec3(0, TRAY.base - 0.005, 0),
+  });
+  desk.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
+  desk.kind = "desk";
+  world.addBody(desk);
+}
+
 export function makeLaunch(lift, random = Math.random) {
   const height = clamp(lift, 0.18, MAX_LIFT);
   return {
     height,
     vy: Math.sqrt(2 * GRAVITY * height),
-    spin: (9 + random() * 8) * (0.8 + height * 0.17),
+    spin: (7.8 + random() * 5.8) * (0.86 + height * 0.12),
   };
 }
 
@@ -155,35 +228,7 @@ export class DiceTable {
     this.floorPair = this.addPair(this.dieMaterial, this.floorMaterial);
     this.railPair = this.addPair(this.dieMaterial, this.railMaterial);
     this.dicePair = this.addPair(this.dieMaterial, this.dieMaterial);
-    const floor = new Body({
-      mass: 0,
-      material: this.floorMaterial,
-      shape: new Box(new Vec3(TRAY.x + 0.4, 0.1, TRAY.z + 0.4)),
-      position: new Vec3(0, -0.1, 0),
-    });
-    floor.kind = "floor";
-    this.world.addBody(floor);
-    const outline = footprint();
-    outline.forEach(([x, z], i) => {
-      const [ex, ez] = outline[(i + 1) % outline.length],
-        dx = ex - x,
-        dz = ez - z,
-        len = Math.hypot(dx, dz),
-        thick = 0.22;
-      const rail = new Body({
-        mass: 0,
-        material: this.railMaterial,
-        shape: new Box(new Vec3(len / 2 + 0.13, 5, thick / 2)),
-      });
-      rail.kind = "wall";
-      rail.position.set(
-        (x + ex) / 2 + ((dz / len) * thick) / 2,
-        4.9,
-        (z + ez) / 2 - ((dx / len) * thick) / 2,
-      );
-      rail.quaternion.setFromAxisAngle(up, -Math.atan2(dz, dx));
-      this.world.addBody(rail);
-    });
+    addTray(this.world, this.floorMaterial, this.railMaterial);
     this.bodies = [];
     this.reset(options);
   }
@@ -200,10 +245,12 @@ export class DiceTable {
     const { material, surface, count, shape } = options;
     Object.assign(this.floorPair, contactPair(material, surface));
     Object.assign(this.railPair, contactPair(material, "wood"));
+    this.railPair.restitution *= 0.65;
     [this.dicePair.restitution, this.dicePair.friction] =
       SELF_CONTACT[material];
     this.bodies.forEach((body) => this.world.removeBody(body));
     this.rolling = false;
+    this.invalidReason = null;
     this.elapsed = 0;
     this.quiet = 0;
     this.sampleClock = 0;
@@ -233,6 +280,8 @@ export class DiceTable {
         angularDamping: 0.045,
       });
       body.kind = "dice";
+      body.startX = x;
+      body.startZ = z;
       const n = new Vec3(...FACES.find((f) => f.value === value).n),
         faceUp = new Quaternion();
       faceUp.setFromVectors(n, up);
@@ -243,11 +292,14 @@ export class DiceTable {
           (evt.body.kind === "dice" && body.id > evt.body.id)
         )
           return;
+        if (evt.body.kind === "desk") this.invalidReason = "out";
         const speed = Math.abs(evt.contact.getImpactVelocityAlongNormal());
         if (speed > 0.38)
           this.onImpact({
             material,
-            surface: evt.body.kind === "wall" ? "wood" : surface,
+            surface: ["wall", "desk"].includes(evt.body.kind)
+              ? "wood"
+              : surface,
             kind: evt.body.kind,
             speed: speed * 0.72,
             mass: body.mass,
@@ -264,8 +316,15 @@ export class DiceTable {
       return body;
     });
   }
-  launch({ index = null, height = 1.9, held = 0, x = 0, z = 0 } = {}) {
+  launch({ index = null, height = 1.25, held = 0, x = 0, z = 0 } = {}) {
     if (this.rolling) return false;
+    if (this.invalidReason) {
+      this.reset(this.options);
+      index = null;
+      held = 0;
+    }
+    height = clamp(height, 0.18, MAX_LIFT);
+    held = clamp(held, 0, height - 0.18);
     this.rolling = true;
     this.elapsed = 0;
     this.quiet = 0;
@@ -287,48 +346,26 @@ export class DiceTable {
     body.wakeUp();
     body.watch.stable = 0;
     body.position.y += 0.035;
-    body.velocity.set(
-      clamp(
-        x + Math.cos(a) * (1.25 + r() * 2.0) - body.position.x * 0.4,
-        -6,
-        6,
-      ),
-      vy,
-      clamp(
-        z + Math.sin(a) * (1.25 + r() * 2.0) - body.position.z * 0.4,
-        -6,
-        6,
-      ),
-    );
+    const wander = 0.6 + r() * 0.8;
+    const vx =
+      x * 0.72 +
+      Math.cos(a) * wander +
+      (body.startX * 0.85 - body.position.x) * 0.8;
+    const vz =
+      z * 0.72 +
+      Math.sin(a) * wander +
+      (body.startZ * 0.85 - body.position.z) * 0.8;
+    // A user gesture imparts less lateral/angular speed to a heavy die.
+    // Gravity and all contact impulses thereafter are left to the solver.
+    const inertia = clamp((0.0045 / body.mass) ** 0.2, 0.72, 1.1);
+    const scale = inertia * Math.min(1, 3.5 / (Math.hypot(vx, vz) || 1));
+    body.velocity.set(vx * scale, vy, vz * scale);
     body.angularVelocity.set(
-      Math.cos(angle) * radius * spin,
-      yAxis * spin,
-      Math.sin(angle) * radius * spin,
+      Math.cos(angle) * radius * spin * inertia,
+      yAxis * spin * inertia,
+      Math.sin(angle) * radius * spin * inertia,
     );
     body.aabbNeedsUpdate = true;
-  }
-  releaseCocked(body) {
-    // Choose a clear landing patch. Only the launch impulse changes, never the faces.
-    const others = this.bodies.filter((b) => b !== body),
-      patches = [];
-    for (const x of [-1.8, 0, 1.8])
-      for (const z of [-0.85, 0.85]) {
-        const clearance = Math.min(
-          4,
-          ...others.map((b) => Math.hypot(b.position.x - x, b.position.z - z)),
-        );
-        const travel = Math.hypot(body.position.x - x, body.position.z - z);
-        patches.push({
-          x,
-          z,
-          score: clearance - 0.15 * travel + this.random() * 0.18,
-        });
-      }
-    const target = patches.sort((a, b) => b.score - a.score)[0];
-    this.toss(body, 0.77, 0, 0);
-    const flight = (2 * body.velocity.y) / GRAVITY;
-    body.velocity.x = clamp((target.x - body.position.x) / flight, -6, 6);
-    body.velocity.z = clamp((target.z - body.position.z) / flight, -6, 6);
   }
   checkRest(body) {
     const w = body.watch,
@@ -341,9 +378,7 @@ export class DiceTable {
     w.stable = !moved && supported ? w.stable + 1 : 0;
     w.p.copy(body.position);
     w.q.copy(q);
-    if (body.sleepState !== Body.SLEEPING && w.stable < 2) return;
-    if (topFace(q).alignment < 0.965) this.releaseCocked(body);
-    else body.sleep();
+    if (w.stable >= 2 && body.sleepState !== Body.SLEEPING) body.sleep();
   }
   step() {
     if (!this.rolling) return null;
@@ -378,14 +413,18 @@ export class DiceTable {
     this.quiet = calm ? this.quiet + DT : 0;
     if (this.quiet < 0.28 || this.elapsed < 0.4) return null;
     const tops = this.bodies.map((b) => topFace(b.quaternion));
-    const cocked = this.bodies.filter((b, i) => tops[i].alignment < 0.965);
-    if (cocked.length) {
-      cocked.forEach((b) => this.releaseCocked(b));
-      this.quiet = 0;
-      return null;
+    if (
+      !this.invalidReason &&
+      this.bodies.some(
+        (body, i) =>
+          tops[i].alignment < 0.965 ||
+          !insideTray(body.position.x, body.position.z),
+      )
+    ) {
+      this.invalidReason = "cocked";
     }
     this.bodies.forEach((b) => b.sleep());
     this.rolling = false;
-    return tops.map((top) => top.value);
+    return this.invalidReason ? null : tops.map((top) => top.value);
   }
 }

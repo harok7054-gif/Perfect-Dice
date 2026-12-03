@@ -17,6 +17,8 @@
 <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M3 6h8m5 0h5M3 12h2m5 0h11M3 18h11m5 0h2"/><circle cx="13.5" cy="6" r="2.2"/><circle cx="7.4" cy="12" r="2.2"/><circle cx="16.4" cy="18" r="2.2"/></symbol>
 <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5"/></symbol>
 <symbol id="i-roll" viewBox="0 0 24 24"><g transform="rotate(-12 10 13)"><rect x="3" y="6" width="13" height="14" rx="3"/><g fill="currentColor" stroke="none"><circle cx="6.8" cy="10" r="1.08"/><circle cx="9.5" cy="13" r="1.08"/><circle cx="12.2" cy="16" r="1.08"/></g></g><path d="m10 4 7.2-1.4a2.7 2.7 0 0 1 3.2 2.1l1.6 8a2.8 2.8 0 0 1-2.1 3.3"/></symbol>
+<symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
+<symbol id="i-collapse" viewBox="0 0 24 24"><path d="M9 4v5H4m11-5v5h5m0 6h-5v5M4 15h5v5"/></symbol>
 <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
 <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14m-7-7v14"/></symbol>
 <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4.4 4.6L19 7"/></symbol>
@@ -34,31 +36,34 @@
 <div class="intro"><h1>Dice <em>Studio</em></h1><p>나만의 주사위를 고르고, 테이블 위에 던져 보세요.</p></div>
 <div class="layout">
 <section class="table-pane" aria-label="주사위 테이블">
-<div class="stage-card">
-<div class="stage-top"><span class="table-name"><svg class="icon"><use href="#i-cube"/></svg>플레이 테이블</span><span id="status" class="status"><i></i><span>준비 완료</span></span></div>
+<div class="stage-card" id="table-view">
+<div class="stage-top"><span class="table-name"><svg class="icon"><use href="#i-cube"/></svg>플레이 테이블</span><div class="view-actions"><span id="status" class="status"><i></i><span>준비 완료</span></span><button type="button" id="fullscreen" class="view-toggle" aria-pressed="false" aria-label="전체 화면 열기" title="전체 화면 열기"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg></button></div></div>
 <div id="stage" class="stage" role="region" tabindex="0" aria-label="3D 주사위 테이블. 스페이스로 던지기, 방향키로 시점 회전"></div>
 <div id="lift-meter" class="lift-meter" hidden><svg class="icon"><use href="#i-hand"/></svg><span></span></div>
-<div id="result-pop" class="result-pop" hidden aria-hidden="true"><span>이번 던지기</span><div id="result-values" class="result-values"></div><div id="result-sum" class="result-sum"></div></div>
-<div class="stage-tools"><span class="orbit-hint"><svg class="icon"><use href="#i-orbit"/></svg>드래그로 시점 회전</span><div class="zoom"><button id="zoom-out" aria-label="축소"><svg class="icon"><use href="#i-minus"/></svg></button><output id="zoom-label" aria-label="확대 배율">1.0×</output><button id="zoom-in" aria-label="확대"><svg class="icon"><use href="#i-plus"/></svg></button></div></div>
+<div id="result-pop" class="result-pop" hidden role="status" aria-live="polite" aria-atomic="true"><span>이번 던지기</span><div id="result-values" class="result-values"></div><div id="result-sum" class="result-sum"></div></div>
+<div id="retry-notice" class="retry-notice" role="alert" aria-atomic="true" hidden></div>
+<div class="stage-tools"><span class="orbit-hint"><svg class="icon"><use href="#i-orbit"/></svg><span class="mouse-hint">드래그로 시점 회전</span><span class="touch-hint">두 손가락으로 줌</span></span><button class="roll expanded-roll" data-roll><svg class="icon"><use href="#i-roll"/></svg><span>주사위 던지기</span></button><div class="zoom"><button id="zoom-out" aria-label="축소"><svg class="icon"><use href="#i-minus"/></svg></button><output id="zoom-label" aria-label="확대 배율">1.0×</output><button id="zoom-in" aria-label="확대"><svg class="icon"><use href="#i-plus"/></svg></button></div></div>
 </div>
-<button class="roll mobile-roll" data-roll><svg class="icon"><use href="#i-roll"/></svg><span>주사위 던지기</span></button>
+<div class="mobile-actions"><button class="roll mobile-roll" data-roll><svg class="icon"><use href="#i-roll"/></svg><span>주사위 던지기</span></button>
+</div>
 <div class="surface-card card"><div class="section-title"><svg class="icon"><use href="#i-layers"/></svg><h2>트레이 바닥</h2></div><div id="surfaces" class="surfaces" role="group" aria-label="트레이 바닥 재질"></div></div>
-<div id="last" class="last"><span class="last-name"><svg class="icon"><use href="#i-history"/></svg>최근 결과</span><span id="last-content" role="status" aria-live="polite" aria-atomic="true">첫 던지기를 기다리는 중</span><a id="save-offline" class="offline" href="./index.html" download="Perfect-Dice.html"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>오프라인 저장</a></div>
+<div id="last" class="last"><span class="last-name"><svg class="icon"><use href="#i-history"/></svg>최근 결과</span><span id="last-content">첫 던지기를 기다리는 중</span><a id="save-offline" class="offline" href="./index.html" download="Perfect-Dice.html"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>오프라인 저장</a></div>
 </section>
 <aside class="settings card" aria-labelledby="settings-heading">
 <div class="settings-title section-title"><span class="setting-icon"><svg class="icon"><use href="#i-sliders"/></svg></span><h2 id="settings-heading">주사위 설정</h2></div>
 <div class="field material-field"><h3>재질</h3><div class="materials" id="materials" role="group" aria-label="주사위 재질"></div></div>
 <div class="field"><div class="field-head"><h3>색상</h3><output id="color-label">아쿠아</output></div><div class="colors" id="colors" role="group" aria-label="주사위 색상"></div></div>
 <div class="field"><h3>모서리 형태</h3><div class="edges" id="edges" role="group" aria-label="모서리 형태"></div></div>
-<div class="field count-field"><h3>주사위 개수</h3><div class="stepper"><button id="count-down" aria-label="주사위 한 개 줄이기"><svg class="icon"><use href="#i-minus"/></svg></button><output id="count" aria-label="주사위 개수">2</output><button id="count-up" aria-label="주사위 한 개 늘리기"><svg class="icon"><use href="#i-plus"/></svg></button></div></div>
+<div class="field count-field"><h3>주사위 개수</h3><div class="stepper"><button id="count-down" aria-label="주사위 한 개 줄이기"><svg class="icon"><use href="#i-minus"/></svg></button><output id="count" aria-label="주사위 개수">1</output><button id="count-up" aria-label="주사위 한 개 늘리기"><svg class="icon"><use href="#i-plus"/></svg></button></div></div>
 <button class="roll desktop-roll" data-roll><svg class="icon"><use href="#i-roll"/></svg><span>주사위 던지기</span><kbd>Space</kbd></button>
 </aside></div>
 </main>
 <dialog id="how" aria-labelledby="how-title"><div class="dialog-top"><span class="setting-icon"><svg class="icon"><use href="#i-help"/></svg></span><button id="close-help" class="round-btn" aria-label="사용법 닫기"><svg class="icon"><use href="#i-close"/></svg></button></div><h2 id="how-title">How to play</h2>
 <dl><dt>주사위 던지기</dt><dd>주사위를 클릭하거나 탭하면 그 주사위 하나를 던집니다. 위로 길게 끌수록 높이 뜨고, 옆으로 끌면 그 방향으로 날아갑니다. 던지기 버튼이나 스페이스 키로 모두 던질 수 있어요.</dd>
-<dt>테이블 둘러보기</dt><dd>빈 공간을 좌우로 끌어 360° 회전하고, 위아래로 끌어 시점을 기울이세요. 마우스 휠, 두 손가락 핀치 또는 ＋와 − 버튼으로 0.5~2배까지 확대할 수 있어요.</dd>
+<dt>테이블 둘러보기</dt><dd>빈 공간을 좌우로 끌어 360° 회전하고, 위아래로 끌어 시점을 기울이세요. 마우스 휠, 두 손가락 핀치 또는 ＋와 − 버튼으로 0.5~2배까지 확대할 수 있어요. 트레이 오른쪽 위 네 모서리 아이콘으로 전체 화면을 열거나 닫으세요.</dd>
 <dt>주사위와 바닥 바꾸기</dt><dd>주사위 재질, 색, 모서리와 개수를 선택하세요. 바닥을 바꾸면 튀는 높이, 미끄러지는 거리, 부딪히는 소리도 달라집니다.</dd>
-<dt>결과와 소리</dt><dd>모두 멈추면 윗면의 눈을 4초 동안 보여줍니다. 두 개 이상이면 합계도 표시합니다. 음악 버튼으로 피아노 배경음악을 켤 수 있어요. 충돌음은 던질 때 재생됩니다.</dd>
+<dt>결과와 소리</dt><dd>모두 멈추면 윗면의 눈을 2초 동안 보여줍니다. 두 개 이상이면 합계도 표시합니다. 음악 버튼으로 피아노 배경음악을 켤 수 있어요. 충돌음은 던질 때 재생됩니다.</dd>
+<dt>트레이 밖으로 나갔을 때</dt><dd>하나라도 바깥 바닥에 닿거나 윗면을 판독하기 어려운 각도로 멈추면 이번 던지기는 무효예요. 다시 던지기를 누르면 같은 설정으로 트레이 안에서 모두 던집니다.</dd>
 <dt>처음으로</dt><dd>왼쪽 위 Perfect Dice 로고를 누르면 주사위, 카메라, 소리가 처음 상태로 돌아갑니다.</dd></dl>
 <button id="got-it" class="roll">알겠어요</button></dialog>
 <noscript>Perfect Dice를 실행하려면 브라우저에서 JavaScript를 켜 주세요.</noscript>

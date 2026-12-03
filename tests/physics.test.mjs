@@ -13,7 +13,9 @@ import {
   GRAVITY,
   DT,
   dieMass,
-  footprint,
+  insideTray,
+  MAX_LIFT,
+  COLORS,
 } from "../src/config.js";
 
 function seeded(seed) {
@@ -21,29 +23,17 @@ function seeded(seed) {
 }
 function finish(table, max = 18, inspect = () => {}) {
   let result;
-  for (let n = 0; n < max / DT && !result; n++) {
+  for (let n = 0; n < max / DT && table.rolling; n++) {
     result = table.step();
     inspect();
   }
-  assert.ok(
-    result,
-    "Dice should physically settle in " + JSON.stringify(table.options),
+  assert.equal(
+    table.rolling,
+    false,
+    "round did not settle " + JSON.stringify(table.options),
   );
   return result;
 }
-function inside(b) {
-  for (const [i, [x, z]] of footprint().entries()) {
-    const [u, v] = outline[(i + 1) % 8],
-      length = Math.hypot(u - x, v - z);
-    assert.ok(
-      ((u - x) * (b.position.z - z) - (v - z) * (b.position.x - x)) / length >
-        -0.012,
-      "center escaped",
-    );
-  }
-  assert.ok(b.position.y > 0.35, "die fell through tray");
-}
-const outline = footprint();
 test("six rendered pip layouts match vertical normals, including all opposites", () => {
   for (const { value, n } of FACES) {
     assert.equal(PIPS[value].length, value);
@@ -55,7 +45,7 @@ test("six rendered pip layouts match vertical normals, including all opposites",
   }
 });
 test("higher drag gives the expected free-flight apex in the actual integrator", () => {
-  for (const h of [0.35, 1.5, 3.25]) {
+  for (const h of [0.35, 1.5, MAX_LIFT]) {
     const t = new DiceTable({ ...DEFAULTS, count: 1 }, () => {}, seeded(32));
     assert.equal(makeLaunch(h, () => 0).vy, Math.sqrt(2 * GRAVITY * h));
     t.launch({ height: h });
@@ -112,7 +102,7 @@ test("rounded volume and material density set the rigid-body masses", () => {
   assert.ok(dieMass("steel", "soft") > 5 * dieMass("clear", "soft"));
   assert.ok(dieMass("wood", "soft") < dieMass("solid", "soft"));
 });
-test("180 physical configurations stay in the octagon and report their own final top faces", () => {
+test("180 physical configurations settle, score their actual faces or reject the entire round", () => {
   let seed = 100,
     cases = 0;
   const seen = new Set(),
@@ -128,27 +118,31 @@ test("180 physical configurations stay in the octagon and report their own final
             rng,
           );
           table.launch({
-            height: 0.65 + 2.6 * rng(),
+            height: 0.65 + 1.6 * rng(),
             x: (rng() - 0.5) * 9,
             z: (rng() - 0.5) * 8,
           });
-          let steps = 0;
-          const result = finish(table, 18, () => {
-            if (++steps % 8 === 0) table.bodies.forEach(inside);
-          });
+          const result = finish(table);
+          cases++;
+          if (table.invalidReason) {
+            assert.equal(result, null);
+            assert.ok(["out", "cocked"].includes(table.invalidReason));
+            continue;
+          }
           assert.equal(result.length, count);
           result.forEach((v, i) => {
             const face = topFace(table.bodies[i].quaternion);
             assert.equal(v, face.value);
             assert.ok(face.alignment >= 0.965);
+            const p = table.bodies[i].position;
+            assert.ok(insideTray(p.x, p.z));
             seen.add(v);
           });
           assert.ok(result.reduce((a, b) => a + b) >= count);
-          cases++;
         }
   assert.equal(cases, 180);
   assert.equal(seen.size, 6);
-  assert.deepEqual([...impacts].sort(), ["dice", "floor", "wall"]);
+  assert.deepEqual([...impacts].sort(), ["desk", "dice", "floor", "wall"]);
 });
 test("hard-surface multi-die regression, repeated throw and mid-roll reset", () => {
   const options = {
@@ -169,17 +163,98 @@ test("hard-surface multi-die regression, repeated throw and mid-roll reset", () 
     table.step();
     table.reset(DEFAULTS);
     assert.equal(table.rolling, false);
-    assert.equal(table.bodies.length, 2);
+    assert.equal(table.bodies.length, 1);
     assert.deepEqual(
       table.bodies.map((b) => topFace(b.quaternion).value),
-      [5, 3],
+      [5],
     );
   }
 });
 test("clicking one die applies the initial impulse only to that die", () => {
-  const t = new DiceTable(DEFAULTS, () => {}, seeded(12));
+  const t = new DiceTable({ ...DEFAULTS, count: 2 }, () => {}, seeded(12));
   t.launch({ index: 1, height: 0.9 });
   assert.ok(t.bodies[1].velocity.y > 0);
   assert.equal(t.bodies[0].velocity.length(), 0);
   assert.equal(t.bodies[0].angularVelocity.length(), 0);
+});
+
+test("a slow rail strike settles without a second launch impulse", () => {
+  const t = new DiceTable({ ...DEFAULTS, surface: "granite" });
+  const b = t.bodies[0];
+  b.position.set(TRAY.x - 0.505, 0.501, 0);
+  b.quaternion.set(0, 0, 0, 1);
+  b.velocity.set(3, 0, 0);
+  b.wakeUp();
+  t.rolling = true;
+  let hitRail = false,
+    peak = b.position.y;
+  const result = finish(t, 8, () => {
+    hitRail ||= t.world.contacts.some(
+      (c) => c.bi.kind === "wall" || c.bj.kind === "wall",
+    );
+    peak = Math.max(peak, b.position.y);
+  });
+  assert.ok(hitRail);
+  assert.ok(peak < 0.58);
+  assert.deepEqual(result, [1]);
+});
+
+test("a legal outward drag can clear the rim; the next throw respawns the full set", () => {
+  const opts = { ...DEFAULTS, count: 2 };
+  const contacts = new Set();
+  const t = new DiceTable(opts, (e) => contacts.add(e.kind), seeded(1));
+  const b = t.bodies[1];
+  b.position.set(TRAY.x - 0.56, 0.501, 0);
+  b.quaternion.set(0, 0, 0, 1);
+  t.launch({ index: 1, height: MAX_LIFT, held: 0.95, x: 5 });
+  assert.equal(finish(t), null);
+  assert.equal(t.invalidReason, "out");
+  assert.ok(contacts.has("desk"));
+  assert.ok(b.position.y < 0.4);
+  t.launch({ index: 1, height: 1.15 });
+  assert.equal(t.invalidReason, null);
+  assert.deepEqual(t.options, opts);
+  for (const die of t.bodies) {
+    assert.ok(insideTray(die.position.x, die.position.z, -0.5));
+    assert.ok(die.velocity.y > 0);
+  }
+  assert.ok(finish(t));
+});
+
+test("bounded throw energy and infrequent exits on repeated default button rolls", () => {
+  assert.equal(DEFAULTS.count, 1);
+  assert.equal(makeLaunch(99).height, MAX_LIFT);
+  const rng = seeded(37077);
+  let outs = 0,
+    cocked = 0;
+  for (let group = 0; group < 80; group++) {
+    const t = new DiceTable(DEFAULTS, () => {}, rng);
+    for (let attempt = 0; attempt < 5; attempt++) {
+      t.launch({ height: 1 + rng() * 0.5 });
+      finish(t);
+      if (t.invalidReason === "out") outs++;
+      if (t.invalidReason === "cocked") cocked++;
+    }
+  }
+  assert.ok(outs <= 4, "more than 1% exits on this fixed sequence");
+  assert.ok(cocked < 20);
+  console.log("Default button, 400 rolls:", {
+    valid: 400 - outs - cocked,
+    out: outs,
+    cocked,
+  });
+});
+
+test("each body color has distinct enamel with at least 6:1 nominal contrast", () => {
+  function lum(hex) {
+    const rgb = [1, 3, 5]
+      .map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722;
+  }
+  for (const { hex, pip, rim } of COLORS) {
+    const [a, b] = [lum(hex), lum(pip)].sort((x, y) => y - x);
+    assert.ok((a + 0.05) / (b + 0.05) >= 6, hex);
+    assert.ok(Math.abs(lum(pip) - lum(rim)) > 0.65);
+  }
 });

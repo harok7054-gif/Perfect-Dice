@@ -12,12 +12,14 @@ export const SURFACES = {
   granite: { label: "화강암", full: "화강암 타일", loss: 0.07 },
 };
 export const COLORS = [
-  { hex: "#444548", label: "차콜" },
-  { hex: "#f1f0ec", label: "아이보리" },
-  { hex: "#ff6f61", label: "코럴" },
-  { hex: "#f5df4d", label: "레몬" },
-  { hex: "#86ced2", label: "아쿠아" },
+  { hex: "#444548", label: "차콜", pip: "#fffbef", rim: "#192128" },
+  { hex: "#f1f0ec", label: "아이보리", pip: "#17212a", rim: "#fffdf5" },
+  { hex: "#ff6f61", label: "코럴", pip: "#281018", rim: "#fff3e4" },
+  { hex: "#f5df4d", label: "레몬", pip: "#25192c", rim: "#fffbe4" },
+  { hex: "#86ced2", label: "아쿠아", pip: "#102332", rim: "#edfffa" },
 ];
+export const PIP_RADIUS = 0.086;
+export const pipStyle = (color) => COLORS.find((c) => c.hex === color);
 export const EDGES = {
   crisp: { label: "각진", radius: 0.035 },
   soft: { label: "중간", radius: 0.115 },
@@ -27,14 +29,21 @@ export const DEFAULTS = {
   material: "clear",
   color: "#86ced2",
   shape: "soft",
-  count: 2,
+  count: 1,
   surface: "felt",
 };
-export const TRAY = { x: 3.43, z: 2.39, cut: 0.87, wall: 0.29 };
+export const TRAY = {
+  x: 3.43,
+  z: 2.39,
+  cut: 0.87,
+  wall: 0.286,
+  outer: 0.273,
+  base: -0.226,
+};
 export const SIDE_METERS = 0.016;
 export const GRAVITY = (9.81 / SIDE_METERS) * 0.25 ** 2;
 export const DT = 1 / 120;
-export const MAX_LIFT = 3.25;
+export const MAX_LIFT = 2.25;
 
 // Each measured quantity would depend on the exact finish and pad thickness.
 // These pairs are tunable representative coefficients [restitution, friction].
@@ -146,3 +155,12 @@ export function footprint(offset = 0) {
   ];
 }
 export const clamp = (n, a, b) => Math.min(b, Math.max(a, n));
+
+export function insideTray(x, z, offset = 0) {
+  return (
+    Math.abs(x) <= TRAY.x + offset &&
+    Math.abs(z) <= TRAY.z + offset &&
+    Math.abs(x) + Math.abs(z) <=
+      TRAY.x + TRAY.z - TRAY.cut + Math.SQRT2 * offset
+  );
+}
