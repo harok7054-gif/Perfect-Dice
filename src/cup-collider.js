@@ -1,7 +1,6 @@
-// Open tapered cup: one bottom disk and a ring of convex wall sections.
-// Both openings and wall normals are actual collision geometry in the dice world.
+// The tapered cup has a solid bottom and a mouth guard used only during shaking.
 import { Body, Cylinder, ConvexPolyhedron, Material, Vec3 } from "cannon-es";
-import { DT, contactPair } from "./config.js";
+import { DT, clamp, contactPair } from "./config.js";
 import { YACHT_CUP_SCALE as S } from "./yacht-geometry.js";
 
 const axis = new Vec3(0, 0, 1);
@@ -69,8 +68,41 @@ export function makeCupBody(table) {
     );
     body.addShape(piece.shape, piece.offset);
   }
+  body.mouthGuard = new Cylinder(cupMouth + 0.12, cupMouth + 0.12, 0.16, segments);
   // The handler moves this rigid body; interior contacts transfer its velocity to the dice.
   return body;
+}
+
+export function coverCup(body, covered) {
+  if (body.shapes.includes(body.mouthGuard) === covered) return;
+  if (covered) body.addShape(body.mouthGuard, new Vec3(0, 0.08, 0));
+  else body.removeShape(body.mouthGuard);
+}
+
+export function keepInShakingCup(cup, die, local) {
+  cup.pointToLocalFrame(die.position, local);
+  const height = clamp((local.y - cupFloor) / -cupFloor, 0, 1);
+  const radius = bottomRadius + (cupMouth - bottomRadius) * height;
+  const radial = Math.hypot(local.x, local.z);
+  if (local.y <= -die.boundingRadius && local.y >= cupFloor && radial < radius)
+    return;
+  // Only a high-speed step reaching the mouth or crossing the lining needs
+  // correction. Preserve the die's spin and its motion relative to the cup.
+  local.y = clamp(local.y, cupFloor + die.side / 2, -die.boundingRadius);
+  if (radial >= radius) {
+    const scale = (radius - die.boundingRadius) / radial;
+    local.x *= scale;
+    local.z *= scale;
+  }
+  const target = cup.pointToWorldFrame(local);
+  const outward = die.position.vsub(target);
+  if (outward.normalize() === 0) return;
+  const cupVelocity = new Vec3();
+  cup.getVelocityAtWorldPoint(target, cupVelocity);
+  const speed = die.velocity.vsub(cupVelocity).dot(outward);
+  if (speed > 0) die.velocity.addScaledVector(-speed, outward, die.velocity);
+  die.position.copy(target);
+  die.aabbNeedsUpdate = true;
 }
 
 export function placeCup(body, pose) {

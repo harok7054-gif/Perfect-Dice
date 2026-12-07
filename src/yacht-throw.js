@@ -19,6 +19,8 @@ import {
 import {
   cupFloor,
   cupMouth,
+  coverCup,
+  keepInShakingCup,
   makeCupBody,
   placeCup,
   driveCup,
@@ -120,6 +122,46 @@ function remove(world, b) {
   if (b.world === world) world.removeBody(b);
 }
 
+function readableOnFelt(b, face) {
+  return face.alignment >= 0.99 &&
+    Math.abs(b.position.y - b.side / 2) <= b.side * 0.045 &&
+    insideYacht(b.position.x, b.position.z, b.side * 0.8);
+}
+
+// Project the two settled cubes onto their horizontal axes to check a rack return.
+const axes = [new Vec3(1, 0, 0), UP, new Vec3(0, 0, 1)];
+function footprintsOverlap(a, b) {
+  const dx = a.position.x - b.position.x, dz = a.position.z - b.position.z;
+  if (Math.hypot(dx, dz) >= (a.side + b.side) * Math.SQRT1_2) return false;
+  const horizontal = (die) => axes.map((axis) => die.quaternion.vmult(axis))
+    .filter((axis) => Math.abs(axis.y) < 0.5);
+  const aAxes = horizontal(a), bAxes = horizontal(b);
+  const reach = (dir, edges, side) => edges.reduce(
+    (sum, axis) => sum + Math.abs(dir.x * axis.x + dir.z * axis.z) * side / 2, 0);
+  return [...aAxes, ...bAxes].every((dir) =>
+    Math.abs(dx * dir.x + dz * dir.z) + 0.002 <
+      reach(dir, aAxes, a.side) + reach(dir, bAxes, b.side));
+}
+
+// Select nearby flat felt, leaving enough room for a die to tip in any direction.
+function clearLanding(b, occupied) {
+  let best = null, bestCost = Infinity;
+  for (const x of [-3, -1.5, 0, 1.5, 3]) {
+    for (const z of [-1.65, 0, 1.65]) {
+      const room = Math.min(Infinity, ...occupied.map(
+        (p) => Math.hypot(x - p.x, z - p.z),
+      ));
+      const travel = Math.hypot(x - b.position.x, z - b.position.z);
+      const cost = travel + 100 * Math.max(0, 1.85 * b.side - room);
+      if (cost < bestCost) {
+        bestCost = cost;
+        best = new Vec3(x, 0, z);
+      }
+    }
+  }
+  return best;
+}
+
 export class CupThrow {
   constructor(options, onImpact = () => {}, random = Math.random) {
     this.options = options;
@@ -142,13 +184,13 @@ export class CupThrow {
     this.tablePoses = this.dice.map(snapshot);
     this.held = Array(5).fill(false);
     this.resolved = Array(5).fill(null);
-    this.pending = null;
-    this.invalid = null;
-    this.recoveries = 0;
+    this.separation = null;
+    this.settlePasses = 0;
     this.playing = false;
     this.loaded = true;
     this.phase = "ready";
     this.cup = { ...IDLE };
+    coverCup(this.vessel, false);
     placeCup(this.vessel, this.cup);
     enroll(this.world, this.vessel);
     // The first hand is already in the upright cup. Let gravity seat it on the lining.
@@ -198,6 +240,7 @@ export class CupThrow {
         b.world === this.world &&
         b.type === Body.DYNAMIC &&
         !v.racked &&
+        (b.collisionFilterMask & this.vessel.collisionFilterGroup) !== 0 &&
         this.contains(b);
     }
   }
@@ -210,6 +253,7 @@ export class CupThrow {
     );
   }
   showHeld(held) {
+    const onFelt = this.dice.filter((_, i) => !this.held[i] && !held[i]);
     this.dice.forEach((b, i) => {
       if (this.held[i] === held[i]) return;
       if (held[i]) {
@@ -221,6 +265,13 @@ export class CupThrow {
       } else {
         b.position.copy(this.tablePoses[i].position);
         b.quaternion.copy(this.tablePoses[i].quaternion);
+        if (onFelt.some((other) => footprintsOverlap(b, other))) {
+          const free = clearLanding(b, onFelt.map((other) => other.position));
+          b.position.x = free.x;
+          b.position.z = free.z;
+          this.tablePoses[i] = snapshot(b);
+        }
+        onFelt.push(b);
         enroll(this.world, b);
       }
       clearMotion(b);
@@ -231,56 +282,31 @@ export class CupThrow {
   }
   begin(indices) {
     if (this.playing || !indices.length) return false;
-    this.recoveries = 0;
-    if (!this.pending) this.resolved = Array(5).fill(null);
-    this.startPass(this.pending ?? indices);
-    this.pending = null;
-    return true;
-  }
-  startPass(indices) {
+    this.resolved.fill(null);
     this.active = indices.slice();
-    this.settlingTaps = 0;
+    this.settlePasses = 0;
+    this.separation = null;
     this.origins = this.dice.map((b) => b.position.clone());
     this.time = 0;
     this.phase = this.loaded ? "shaking" : "loading";
-    this.loadTime = this.loaded ? 0 : 0.94;
+    this.loadTime = this.loaded ? 0 : 1.28;
     this.retractAt = null;
-    this.invalid = null;
     this.playing = true;
     this.cup = { ...IDLE };
     this.variation = {
       phase: this.random() * Math.PI * 2,
-      frequency: 2.6 + this.random() * 0.55,
-      amplitude: 0.24 + this.random() * 0.092,
+      frequency: 2.45 + this.random() * 0.5,
+      amplitude: 0.21 + this.random() * 0.08,
       z: (this.random() - 0.5) * 1.6,
       landingX: -0.85 + (this.random() - 0.5) * 1.2,
     };
-    const onFelt = this.dice.filter(
-      (b, i) => !indices.includes(i) && !this.held[i],
-    );
-    if (onFelt.length) {
-      // When retrieving a cocked die, pour toward an open part of the felt.
-      let clearance = -1;
-      for (const x of [-2.0, -0.4, 1.1])
-        for (const z of [-1.45, 0, 1.45]) {
-          const room = Math.min(
-            ...onFelt.map(
-              (b) => (b.position.x - x) ** 2 + (b.position.z - z) ** 2,
-            ),
-          );
-          if (room > clearance) {
-            clearance = room;
-            this.variation.landingX = x;
-            this.variation.z = z / 1.7;
-          }
-        }
-    }
+    coverCup(this.vessel, this.loaded);
     if (this.loadTime) this.cup = this.poseAt(-this.loadTime);
     placeCup(this.vessel, this.cup);
     enroll(this.world, this.vessel);
     this.dice.forEach((b, i) => {
       if (!indices.includes(i)) {
-        // A recovered valid die on the felt still blocks the moving dice.
+        // A die left on the felt still blocks the moving dice.
         if (!this.held[i]) {
           b.type = Body.STATIC;
           b.updateMassProperties();
@@ -288,6 +314,7 @@ export class CupThrow {
         return;
       }
       b.type = Body.DYNAMIC;
+      b.collisionFilterMask = -1;
       b.updateMassProperties();
       b.allowSleep = false;
       b.leftTray = false;
@@ -300,6 +327,7 @@ export class CupThrow {
     this.engine.bodies = indices.map((i) => this.dice[i]);
     this.engine.beginRoll();
     this.sync();
+    return true;
   }
   loadDice() {
     for (const [j, id] of this.active.entries()) {
@@ -342,9 +370,9 @@ export class CupThrow {
       return {
         ...IDLE,
         x: IDLE.x + v.amplitude * envelope * Math.sin(phase),
-        y: IDLE.y + envelope * (0.17 + 0.105 * Math.sin(phase * 1.12)),
-        z: IDLE.z + 0.225 * envelope * Math.cos(phase * 1.11),
-        tilt: 0.12 * envelope * Math.sin(phase + 0.7),
+        y: IDLE.y + envelope * (0.13 + 0.075 * Math.sin(phase * 1.12)),
+        z: IDLE.z + 0.19 * envelope * Math.cos(phase * 1.11),
+        tilt: 0.10 * envelope * Math.sin(phase + 0.7),
       };
     }
     const tip = smooth((t - SHAKE_TIME) / TIP_TIME);
@@ -399,51 +427,66 @@ export class CupThrow {
     }
     return best;
   }
-  settleLeaningDice(indices) {
-    // Keep readable faces fixed. A short hop toward clear felt frees the
-    // leaning dice; gravity and contact still determine their final faces.
+  separateDice(ids) {
+    const occupied = this.dice
+      .filter((b, i) => !this.held[i] && !ids.includes(i))
+      .map((b) => b.position);
     for (const id of this.active) {
-      const b = this.dice[id];
-      if (!indices.includes(id)) {
-        b.type = Body.STATIC;
-        b.updateMassProperties();
-        continue;
-      }
-      const { x, z } = b.position;
-      const center = Math.atan2(-z, -x);
-      const others = this.dice.filter(
-        (other) => other !== b && other.world === this.world,
-      );
-      let direction = center;
-      let bestGap = -1;
-      for (let k = 0; k < 8; k++) {
-        const angle = center + (k * Math.PI) / 4;
-        const tx = x + Math.cos(angle) * b.side * 1.6;
-        const tz = z + Math.sin(angle) * b.side * 1.6;
-        if (!insideYacht(tx, tz)) continue;
-        const gap = Math.min(
-          4 * b.side ** 2,
-          ...others.map(
-            (other) =>
-              (other.position.x - tx) ** 2 + (other.position.z - tz) ** 2,
-          ),
-        );
-        if (gap > bestGap) {
-          bestGap = gap;
-          direction = angle;
-        }
-      }
-      b.wakeUp();
-      b.watch.stable = 0;
-      b.velocity.set(3.6 * Math.cos(direction), 2.8, 3.6 * Math.sin(direction));
+      if (ids.includes(id)) continue;
+      this.dice[id].type = Body.STATIC;
+      this.dice[id].updateMassProperties();
     }
-    this.active = indices;
-    this.engine.bodies = indices.map((id) => this.dice[id]);
-    this.engine.beginRoll();
-    this.settlingTaps++;
+    this.settlePasses++;
+    this.active = ids;
+    this.engine.bodies = ids.map((id) => this.dice[id]);
+    this.phase = "separating";
+    this.separationTime = 0;
+    this.separation = this.engine.bodies.map((b) => {
+      const from = snapshot(b);
+      const target = clearLanding(b, occupied);
+      occupied.push(target);
+      b.updateAABB();
+      target.y = b.position.y - b.aabb.lowerBound.y + 0.002;
+      let rotation = from.quaternion;
+      if (this.settlePasses > 1) {
+        // If still balanced after settling on empty felt, lay down the same
+        // upward face, taking the shortest rotation from the observed pose.
+        const normal = FACES.find((f) => f.value === topFace(b.quaternion).value).n;
+        const upFace = b.quaternion.vmult(new Vec3(...normal));
+        rotation = new Quaternion().setFromVectors(upFace, UP).mult(b.quaternion);
+        target.y = b.side / 2 + 0.002;
+      }
+      return { b, from, target, rotation };
+    });
+  }
+  advanceSeparation() {
+    this.separationTime += DT;
+    const u = smooth(this.separationTime / 0.32);
+    for (const { b, from, target, rotation } of this.separation) {
+      from.position.lerp(target, u, b.position);
+      from.quaternion.slerp(rotation, u, b.quaternion);
+      if (u === 1) {
+        clearMotion(b);
+        b.watch.stable = 0;
+        b.allowSleep = true;
+        b.wakeUp();
+        if (this.settlePasses === 1 && topFace(b.quaternion).alignment < 0.99)
+          b.angularVelocity.set(0.8, 0, -0.6);
+      }
+    }
+    this.sync();
+    if (u === 1) {
+      this.separation = null;
+      this.phase = "settling";
+      this.engine.beginRoll();
+    }
   }
   advance() {
     if (!this.playing) return null;
+    if (this.separation) {
+      this.advanceSeparation();
+      return null;
+    }
     this.time += DT;
     const t = this.time - this.loadTime;
     if (t < 0) this.loadDice();
@@ -456,17 +499,35 @@ export class CupThrow {
             ? "pouring"
             : "settling";
     if (this.cup) {
+      coverCup(this.vessel, this.phase === "shaking");
       const next = this.poseAt(t);
       driveCup(this.vessel, this.cup, next);
       this.cup = next;
     }
     // All active dice inside the cup and all exiting dice remain dynamic in this same world.
     this.engine.step(!this.cup);
+    if (this.phase === "shaking") {
+      for (const id of this.active) keepInShakingCup(this.vessel, this.dice[id], this.local);
+    }
+    if (this.cup && this.cup.tilt > Math.PI / 2) {
+      // Once a die has completely crossed the mouth, the retreating cup must
+      // not scoop it off the felt or sandwich it against a wall.
+      for (const id of this.active) {
+        const b = this.dice[id];
+        this.vessel.pointToLocalFrame(b.position, this.local);
+        if (this.local.y > b.boundingRadius || t > SHAKE_TIME + TIP_TIME + 2.2)
+          b.collisionFilterMask &= ~this.vessel.collisionFilterGroup;
+      }
+    }
     if (this.cup && t > SHAKE_TIME + TIP_TIME + 0.18) {
       const clear = this.active.every(
         (i) => !this.contains(this.dice[i], this.dice[i].side * 0.6),
       );
-      if (this.retractAt === null && clear) this.retractAt = this.time;
+      if (this.retractAt === null && clear) {
+        this.retractAt = this.time;
+        for (const id of this.active)
+          this.dice[id].collisionFilterMask &= ~this.vessel.collisionFilterGroup;
+      }
       if (
         this.retractAt !== null &&
         this.time - this.retractAt >= RETURN_TIME
@@ -482,35 +543,19 @@ export class CupThrow {
     for (const id of this.active) {
       const b = this.dice[id],
         face = topFace(b.quaternion);
-      if (
-        b.leftTray ||
-        face.alignment < 0.965 ||
-        !insideYacht(b.position.x, b.position.z)
-      )
+      if (!readableOnFelt(b, face))
         invalidIds.push(id);
       else {
         this.resolved[id] = face.value;
         this.tablePoses[id] = snapshot(b);
       }
     }
-    if (invalidIds.length && this.settlingTaps < 2) {
-      this.settleLeaningDice(invalidIds);
+    if (invalidIds.length) {
+      this.separateDice(invalidIds);
       return null;
     }
     this.playing = false;
     this.phase = "ready";
-    if (invalidIds.length) {
-      this.invalid = this.engine.invalidReason ?? "cocked";
-      if (this.recoveries < 2) {
-        this.recoveries++;
-        this.startPass(invalidIds);
-        return null;
-      }
-      this.pending = invalidIds;
-      return { faces: null, reason: this.invalid };
-    }
-    this.pending = null;
-    this.invalid = null;
     return { faces: this.resolved.slice(), reason: null };
   }
 }

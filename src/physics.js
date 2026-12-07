@@ -315,10 +315,14 @@ export class DiceTable {
     const { material, surface, count, shape } = options;
     Object.assign(this.floorPair, contactPair(material, surface));
     Object.assign(this.railPair, contactPair(material, "wood"));
-    if (options.trayStyle === "yacht") this.railPair.friction *= 0.4;
-    else this.railPair.restitution *= 0.65;
     [this.dicePair.restitution, this.dicePair.friction] =
       SELF_CONTACT[material];
+    if (options.trayStyle === "yacht") {
+      this.floorPair.restitution *= 0.45;
+      this.dicePair.restitution *= 0.50;
+      this.dicePair.friction *= 0.45;
+      this.railPair.friction *= 0.28;
+    } else this.railPair.restitution *= 0.65;
     this.bodies.forEach((body) => this.world.removeBody(body));
     this.rolling = false;
     this.invalidReason = null;

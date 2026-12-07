@@ -11,9 +11,12 @@ import {
   CATEGORIES,
   YachtMatch,
   computerChoice,
+  isYacht,
   scoreHand,
   totals,
 } from "./yacht-rules.js";
+
+import { createYachtCelebration } from "./yacht-celebration.js";
 
 const $ = (id) => document.getElementById(id);
 const scoreLabels = {
@@ -48,6 +51,8 @@ export function setupYacht({
     host = $("y-stage"),
     help = $("y-help"),
     confirm = $("y-confirm");
+  const celebration = createYachtCelebration($("y-party"), $("y-party-announcement"), audio);
+  const rollPips = Array.from($("y-roll-pips").children);
   const isPaused = () =>
     !active || document.hidden || help.open || confirm.open;
   const handButtons = Array.from({ length: 5 }, (_, i) => {
@@ -184,8 +189,15 @@ export function setupYacht({
     const m = match,
       userChoice = m.phase === "choose" && !m.computer;
     $("y-round").textContent = m.round;
-    $("y-left").textContent =
-      (m.done ? 0 : 3 - m.rolls - (m.phase === "rolling" ? 1 : 0)) + "회 남음";
+    const remaining = m.rollsLeft;
+    const chance = m.chanceDie >= 0;
+    const countText = remaining + "회";
+    if ($("y-left").textContent !== countText) $("y-left").textContent = countText;
+    rollPips.forEach((pip, i) => pip.classList.toggle("is-left", i < remaining));
+    const extra = $("y-extra-throw");
+    extra.hidden = !(chance || m.chanceInProgress);
+    const extraText = m.chanceInProgress && m.phase === "rolling" ? "찬스 투척 중" : "찬스 +1회";
+    if (extra.textContent !== extraText) extra.textContent = extraText;
     const tours = m.sheets.map(totals);
     const faces = m.phase === "choose" ? scoreHand(m.values) : null;
     for (let p = 0; p < 2; p++) {
@@ -256,16 +268,16 @@ export function setupYacht({
         : m.names[tours[0].total > tours[1].total ? 0 : 1] + " 승리";
     $("y-turn").textContent = m.done ? winner : m.names[m.player] + "의 차례";
     const btn = $("y-roll");
-    btn.disabled = !m.done && (m.computer || !m.canRoll());
-    btn.querySelector("span").textContent = m.done
-      ? "다시 경기"
-      : m.phase === "rolling"
-        ? "던지는 중…"
-        : m.phase === "retry"
-          ? "다시 던지기"
-          : m.rolls
-            ? "남은 " + (5 - heldCount) + "개 던지기"
-            : "컵 흔들어 던지기";
+    btn.disabled = !m.done && (m.computer || !(m.canRoll() || chance));
+    let label = "컵 흔들어 던지기";
+    if (m.done) label = "다시 경기";
+    else if (m.phase === "rolling")
+      label = m.chanceInProgress ? "요트 찬스 투척 중…" : "던지는 중…";
+    else if (m.phase === "retry") label = "다시 던지기";
+    else if (chance) label = "요트 찬스 · 한 알 더 던지기";
+    else if (remaining === 0) label = "투척 완료";
+    else if (m.rolls) label = "남은 " + (5 - heldCount) + "개 던지기";
+    btn.querySelector("span").textContent = label;
     let status;
     if (m.done)
       status =
@@ -278,14 +290,13 @@ export function setupYacht({
         tours[1].total +
         "점";
     else if (m.phase === "rolling")
-      status = cup.recoveries
-        ? "판독되지 않은 주사위만 다시 던집니다."
-        : ({
-            loading: "남은 주사위를 컵에 담고 있습니다.",
-            shaking: "컵 안에서 주사위가 섞이고 있습니다.",
-            pouring: "컵을 기울여 주사위를 쏟습니다.",
-            settling: "주사위가 멈추기를 기다리는 중입니다.",
-          }[cupPhase] ?? "컵을 준비합니다.");
+      status = ({
+        loading: "남은 주사위를 컵에 담고 있습니다.",
+        shaking: "컵 안에서 주사위가 섞이고 있습니다.",
+        pouring: "컵을 기울여 주사위를 쏟습니다.",
+        settling: "주사위가 멈추기를 기다리는 중입니다.",
+        separating: "겹치거나 벽에 걸친 주사위를 빈 펠트로 옮깁니다.",
+      }[cupPhase] ?? "컵을 준비합니다.");
     else if (m.phase === "retry")
       status = "주사위가 기대어 멈췄습니다. 같은 투척을 다시 하세요.";
     else if (m.computer)
@@ -295,6 +306,8 @@ export function setupYacht({
     else if (!m.rolls)
       status =
         (notice ? notice + " · " : "") + "컵을 눌러 첫 투척을 시작하세요.";
+    else if (chance)
+      status = "같은 눈 네 개! 요트 찬스로 한 알 더 던지거나 지금 점수를 기록하세요.";
     else if (m.rolls === 3)
       status = "3회 투척 완료 · 점수표에서 기록할 칸을 고르세요.";
     else if (heldCount === 5)
@@ -316,6 +329,7 @@ export function setupYacht({
       );
   }
   function pause() {
+    celebration.clear();
     stopRackMotion();
     audio.pauseEffects();
     if (animation) cancelAnimationFrame(animation);
@@ -324,7 +338,7 @@ export function setupYacht({
     cpuTimer = 0;
     pointer = null;
   }
-  function queueCPU() {
+  function queueCPU(delay = 650) {
     clearTimeout(cpuTimer);
     cpuTimer = 0;
     if (isPaused() || !match.computer || match.phase === "rolling") return;
@@ -336,7 +350,8 @@ export function setupYacht({
         return;
       }
       const choice = computerChoice(match);
-      if (choice.hold) {
+      if (choice.chance) roll(true);
+      else if (choice.hold) {
         match.held = choice.hold;
         placeHeld(choice.hold);
         render();
@@ -345,7 +360,7 @@ export function setupYacht({
           if (!isPaused() && match.computer) roll();
         }, 400);
       } else record(choice.slot);
-    }, 650);
+    }, delay);
   }
   function frame(now) {
     animation = 0;
@@ -353,23 +368,24 @@ export function setupYacht({
     carry += Math.min(0.2, (now - lastTime) / 1000);
     lastTime = now;
     let result = null;
-    const previous = cup.recoveries;
     while (carry >= DT && !result) {
       result = cup.advance();
       carry -= DT;
     }
     const label = cup.phase;
     audio.roll(result ? null : cup.rollingSound());
-    if (label !== cupPhase || previous !== cup.recoveries) {
+    if (label !== cupPhase) {
       cupPhase = label;
       render();
     }
     if (result) {
-      match.finishRoll(result.faces);
-      if (result.faces) cup.showHeld(match.held);
+      const accepted = match.finishRoll(result.faces);
+      if (accepted) cup.showHeld(match.held);
+      const yacht = accepted && isYacht(match.values);
+      if (yacht) celebration.yacht(match.names[match.player], match.values[0]);
       draw();
       render();
-      queueCPU();
+      queueCPU(yacht ? 2900 : 650);
       return;
     }
     draw();
@@ -384,14 +400,15 @@ export function setupYacht({
       animation = requestAnimationFrame(frame);
     } else queueCPU();
   }
-  function roll() {
+  function roll(useChance = false) {
     if (isPaused()) return;
-    const ids = match.startRoll();
+    const ids = match.startRoll(useChance);
     if (!ids) return;
     stopRackMotion();
     audio.unlock();
     notice = "";
     selected = null;
+    if (useChance) cup.showHeld(match.held);
     cup.begin(ids);
     cupPhase = cup.phase;
     draw();
@@ -418,7 +435,8 @@ export function setupYacht({
     }
     draw();
     render();
-    queueCPU();
+    if (match.done) celebration.finish(match.names, match.sheets.map((sheet) => totals(sheet).total));
+    else queueCPU();
     if (byHuman && window.matchMedia("(max-width:690px)").matches)
       $("y-turn").scrollIntoView({ block: "start" });
   }
@@ -541,12 +559,12 @@ export function setupYacht({
     help.showModal();
     $("yh-close").focus();
   }
-  function userRoll() {
+  function userRoll(useChance = false) {
     if (match.done) {
       start(match.opponent);
       return;
     }
-    if (!match.computer) roll();
+    if (!match.computer) roll(useChance);
   }
   $("y-score-jump").onclick = () => {
     $("y-score-heading").focus({ preventScroll: true });
@@ -573,7 +591,7 @@ export function setupYacht({
     location.hash = "studio";
   };
   $("y-new").onclick = () => fresh(match.opponent);
-  $("y-roll").onclick = userRoll;
+  $("y-roll").onclick = () => userRoll(match.chanceDie >= 0);
   $("y-record").onclick = () => {
     if (!match.computer && selected !== null) record(selected);
   };

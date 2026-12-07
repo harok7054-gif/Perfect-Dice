@@ -14,6 +14,10 @@ export const CATEGORIES = [
   ["yacht", "요트", "같은 눈 5개"],
 ].map(([id, label, hint]) => ({ id, label, hint }));
 const freshSheet = () => Array(CATEGORIES.length).fill(null);
+const yachtSlot = CATEGORIES.findIndex((category) => category.id === "yacht");
+export const isYacht = (values) => values.length === 5 &&
+  Number.isInteger(values[0]) && values[0] >= 1 && values[0] <= 6 &&
+  values.every((value) => value === values[0]);
 export function scoreHand(dice) {
   if (
     dice.length !== 5 ||
@@ -55,6 +59,7 @@ export class YachtMatch {
     this.names =
       opponent === "cpu" ? ["나", "컴퓨터"] : ["플레이어 1", "플레이어 2"];
     this.sheets = [freshSheet(), freshSheet()];
+    this.chanceUsed = [false, false];
     this.turn = 0;
     this.resetHand();
   }
@@ -72,20 +77,41 @@ export class YachtMatch {
   }
   resetHand() {
     this.rolls = 0;
+    this.chanceInProgress = false;
     this.values = Array(5).fill(null);
     this.held = Array(5).fill(false);
     this.phase = this.done ? "finished" : "ready";
+  }
+  get rollsLeft() {
+    if (this.done) return 0;
+    const inFlight = this.phase === "rolling" && !this.chanceInProgress ? 1 : 0;
+    return Math.max(0, 3 - this.rolls - inFlight);
+  }
+  get chanceDie() {
+    if (this.phase !== "choose" || this.rolls !== 3 || this.chanceUsed[this.player] ||
+        this.sheets[this.player][yachtSlot] !== null) return -1;
+    // With four equal dice the repeated face must be one of the first two.
+    for (const face of this.values.slice(0, 2)) {
+      if (this.values.filter((value) => value === face).length === 4)
+        return this.values.findIndex((value) => value !== face);
+    }
+    return -1;
   }
   canRoll() {
     return (
       !this.done &&
       ["ready", "choose", "retry"].includes(this.phase) &&
-      this.rolls < 3 &&
+      (this.rolls < 3 || (this.chanceInProgress && this.phase === "retry")) &&
       this.held.some((v) => !v)
     );
   }
-  startRoll() {
-    if (!this.canRoll()) return null;
+  startRoll(useChance = false) {
+    if (useChance) {
+      const oddDie = this.chanceDie;
+      if (oddDie < 0) return null;
+      this.held = this.values.map((_, i) => i !== oddDie);
+      this.chanceInProgress = true;
+    } else if (!this.canRoll()) return null;
     this.phase = "rolling";
     return this.held.flatMap((v, i) => (v ? [] : [i]));
   }
@@ -98,7 +124,10 @@ export class YachtMatch {
     const next = this.values.map((v, i) => (this.held[i] ? v : faces[i]));
     scoreHand(next);
     this.values = next;
-    this.rolls++;
+    if (this.chanceInProgress) {
+      this.chanceUsed[this.player] = true;
+      this.chanceInProgress = false;
+    } else this.rolls++;
     this.phase = "choose";
     return true;
   }
@@ -153,6 +182,7 @@ const outcomes = Array.from({ length: 6 }, (_, n) => {
 });
 const target = [2.7, 5.4, 8.1, 10.8, 13.5, 16.2, 22, 16, 18, 12, 20, 19];
 export function computerChoice(match) {
+  if (match.chanceDie >= 0) return { chance: true };
   const sheet = match.sheets[match.player],
     upper = totals(sheet).upper,
     memo = new Map();

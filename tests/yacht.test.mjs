@@ -11,6 +11,7 @@ import {
   CATEGORIES,
   YachtMatch,
   scoreHand,
+  isYacht,
   totals,
   computerChoice,
 } from "../src/yacht-rules.js";
@@ -180,14 +181,17 @@ test("both players complete 12 turns and get a joint score when tied", () => {
 test("computer uses only its hand and sheet and completes a game with legal choices", () => {
   const m = new YachtMatch(),
     r = rng(8001);
+  let useChance = false;
   while (!m.done) {
-    const selected = m.startRoll();
+    const selected = m.startRoll(useChance);
+    useChance = false;
     assert.ok(selected);
     const faces = Array(5).fill(null);
     for (const i of selected) faces[i] = Math.floor(r() * 6) + 1;
     m.finishRoll(faces);
     const action = computerChoice(m);
-    if (action.hold) {
+    if (action.chance) useChance = true;
+    else if (action.hold) {
       assert.ok(m.rolls < 3 && action.hold.some((v) => !v));
       m.held = action.hold;
     } else assert.ok(m.record(action.slot));
@@ -223,7 +227,8 @@ test("the same five dice collide inside an open cup, leave its mouth and settle 
       const before = dice.map(inside);
       first = s.advance();
       assert.ok(dice.every((b) => insideYacht(b.position.x, b.position.z)));
-      if (s.recoveries === 0) {
+      if (s.settlePasses === 0) {
+        if (s.phase === "shaking") assert.ok(dice.every(inside));
         for (const [i, b] of dice.entries()) {
           assert.equal(b.world, s.world);
           assert.equal(s.dice[i], b);
@@ -274,7 +279,10 @@ test("the same five dice collide inside an open cup, leave its mouth and settle 
     for (const i of [0, 1, 2, 4]) assert.equal(game.values[i], first.faces[i]);
     game.toggle(1);
     s.showHeld(game.held);
-    assert.deepEqual(snapshotDice(s.dice[1]), original);
+    assert.deepEqual(s.dice[1].quaternion.toArray(), original[1]);
+    assert.ok(insideYacht(s.dice[1].position.x, s.dice[1].position.z, s.dice[1].side * .8));
+    if (Math.hypot(original[0][0] - s.dice[3].position.x, original[0][2] - s.dice[3].position.z) >
+        Math.SQRT2 * s.dice[1].side) assert.deepEqual(snapshotDice(s.dice[1]), original);
     s.newHand();
     assert.ok(s.view.every((v) => v.inCup && !v.racked));
     s.restoreHand(game.values, game.held);
@@ -293,16 +301,20 @@ test("a full 24-turn physical cup game reaches the final totals with both score 
     cup = new CupThrow(yachtOptions(DEFAULTS), () => {}, rng(20261203));
   let throws = 0,
     corrections = 0;
+  let useChance = false;
   while (!match.done) {
-    const indices = match.startRoll();
+    const indices = match.startRoll(useChance);
+    if (useChance) cup.showHeld(match.held);
+    useChance = false;
     assert.ok(indices);
     assert.ok(cup.begin(indices));
     const hand = finishCup(cup);
-    corrections += cup.recoveries;
+    corrections += cup.settlePasses;
     assert.ok(++throws < 100);
     if (!match.finishRoll(hand.faces)) continue;
     const decision = computerChoice(match);
-    if (decision.hold) {
+    if (decision.chance) useChance = true;
+    else if (decision.hold) {
       match.held = decision.hold;
       cup.showHeld(decision.hold);
     } else {
@@ -317,4 +329,122 @@ test("a full 24-turn physical cup game reaches the final totals with both score 
     corrections,
     totals: match.sheets.map((s) => totals(s).total),
   });
+});
+
+test("remaining normal throws, optional four-of-a-kind chance, retries and independent players", () => {
+  const m = new YachtMatch();
+  const four = [1, 4, 4, 4, 4];
+  assert.equal(m.rollsLeft, 3);
+  assert.equal(m.startRoll(true), null);
+  assert.ok(m.startRoll());
+  assert.equal(m.rollsLeft, 2);
+  assert.equal(m.finishRoll(null), false);
+  assert.equal(m.rollsLeft, 3);
+  for (let roll = 1; roll <= 3; roll++) {
+    accept(m, four);
+    assert.equal(m.rollsLeft, 3 - roll);
+    assert.equal(m.chanceDie, roll === 3 ? 0 : -1);
+  }
+  assert.equal(m.startRoll(), null);
+  assert.ok(m.record(7)); // Decline and save it for a later turn.
+  assert.deepEqual(m.chanceUsed, [false, false]);
+  for (let i = 0; i < 3; i++) accept(m, four);
+  assert.ok(m.computer);
+  assert.deepEqual(computerChoice(m), { chance: true });
+  assert.deepEqual(m.startRoll(true), [0]);
+  assert.equal(m.rollsLeft, 0);
+  assert.equal(m.finishRoll(null), false);
+  assert.deepEqual(m.chanceUsed, [false, false]);
+  assert.equal(m.rollsLeft, 0);
+  assert.deepEqual(m.startRoll(), [0]);
+  assert.ok(m.finishRoll([4, null, null, null, null]));
+  assert.ok(isYacht(m.values));
+  assert.deepEqual(m.chanceUsed, [false, true]);
+  assert.equal(m.rollsLeft, 0);
+  assert.equal(m.startRoll(true), null);
+  assert.ok(m.record(11));
+  assert.equal(m.rollsLeft, 3);
+  for (let i = 0; i < 3; i++) accept(m, four);
+  assert.deepEqual(m.startRoll(true), [0]);
+  assert.ok(m.finishRoll([2, null, null, null, null]));
+  assert.equal(isYacht(m.values), false);
+  assert.equal(m.chanceDie, -1);
+  assert.deepEqual(m.chanceUsed, [true, true]);
+});
+
+test("the extra die has one winning face out of six and is offered only for an open Yacht", () => {
+  let wins = 0;
+  for (let face = 1; face <= 6; face++) {
+    const m = new YachtMatch("local");
+    for (let i = 0; i < 3; i++) accept(m, [5, 5, 5, 5, 2]);
+    assert.deepEqual(m.startRoll(true), [4]);
+    assert.ok(m.finishRoll([null, null, null, null, face]));
+    wins += Number(isYacht(m.values));
+    assert.equal(m.canRoll(), false);
+  }
+  assert.equal(wins, 1);
+  const m = new YachtMatch();
+  for (let i = 0; i < 3; i++) accept(m, [2, 2, 2, 2, 3]);
+  m.sheets[0][11] = 0;
+  assert.equal(m.chanceDie, -1);
+  m.sheets[0][11] = null;
+  m.values = sixes;
+  assert.equal(m.chanceDie, -1);
+  m.values = [1, 1, 1, 2, 2];
+  assert.equal(m.chanceDie, -1);
+  assert.equal(isYacht([null, null, null, null, null]), false);
+});
+
+test("only Yacht dampens felt rebounds and reduces die and rail friction", () => {
+  for (const material of ["solid", "clear", "wood", "steel"]) {
+    const opts = { ...DEFAULTS, material, surface: "felt" };
+    const studio = new DiceTable(opts);
+    const yacht = new DiceTable(yachtOptions(opts));
+    assert.equal(studio.floorPair.restitution, contactPair(material, "felt").restitution);
+    assert.equal(yacht.floorPair.restitution, studio.floorPair.restitution * .45);
+    assert.equal(yacht.dicePair.restitution, studio.dicePair.restitution * .50);
+    assert.equal(yacht.dicePair.friction, studio.dicePair.friction * .45);
+    assert.equal(yacht.railPair.friction, studio.railPair.friction * .28);
+  }
+});
+
+test("stacked and edge-balanced dice clear the felt without reloading, and rack returns avoid an occupied spot", () => {
+  const cup = new CupThrow(yachtOptions(DEFAULTS), () => {}, rng(1150));
+  const faces = [1, 2, 3, 4, 5];
+  cup.restoreHand(faces, [false, false, false, false, true]);
+  const parked = snapshotDice(cup.dice[4]);
+  const ids = [0, 1, 2, 3];
+  cup.begin(ids);
+  cup.world.removeBody(cup.vessel);
+  cup.cup = null;
+  cup.time = cup.loadTime + 5;
+  const [base, stacked, edge, other] = cup.dice;
+  const side = base.side;
+  const positions = [[0, side / 2, 0], [0, side * 1.5, 0], [4.06, side / 2, 0], [-2, side / 2, -1]];
+  for (const i of ids) {
+    const b = cup.dice[i];
+    cup.world.addBody(b);
+    b.position.set(...positions[i]);
+    b.velocity.setZero();
+    b.angularVelocity.setZero();
+    b.allowSleep = true;
+    b.sleep();
+  }
+  const landed = finishCup(cup);
+  assert.ok(landed.faces);
+  assert.ok(cup.settlePasses >= 1);
+  assert.deepEqual(snapshotDice(cup.dice[4]), parked);
+  assert.equal(landed.faces[0], faces[0]);
+  assert.equal(landed.faces[3], faces[3]);
+  assert.equal(other.position.x, -2);
+  assert.ok([base, stacked, edge, other].every((b) =>
+    insideYacht(b.position.x, b.position.z, side * .8) &&
+    Math.abs(b.position.y - side / 2) < side * .045 &&
+    topFace(b.quaternion).alignment >= .99));
+  cup.showHeld([true, false, false, false, true]);
+  other.position.copy(cup.tablePoses[0].position);
+  cup.showHeld([false, false, false, false, true]);
+  assert.ok(Math.hypot(base.position.x - other.position.x, base.position.z - other.position.z) > side);
+  assert.equal(topFace(base.quaternion).value, faces[0]);
+  assert.deepEqual(snapshotDice(cup.dice[4]), parked);
 });

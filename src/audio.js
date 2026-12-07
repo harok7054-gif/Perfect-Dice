@@ -714,6 +714,16 @@ export class DiceAudio {
     );
   }
 
+  fanfare(kind) {
+    if (!this.musicEnabled || !this.piano || this.context?.state !== "running") return;
+    const notes = kind === "win" ? [67, 72, 76, 79, 83, 84] :
+      kind === "draw" ? [67, 71, 74] : [72, 76, 79, 84];
+    const now = this.context.currentTime;
+    notes.forEach((note, i) => {
+      playPiano(this.context, this.piano, this.wave, note,
+        i === notes.length - 1 ? 0.67 : 0.18, 0.65, now + i * 0.11);
+    });
+  }
   stopRoll() {
     if (!this.rollVoice) return;
     this.rollVoice.output.disconnect();

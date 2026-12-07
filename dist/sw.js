@@ -1,7 +1,7 @@
 // A downloaded file runs directly. This cache serves the separately hosted app
 // when it is reopened offline through its original HTTPS address.
 const prefix = "perfect-dice:" + self.registration.scope + ":";
-const version = prefix + "e3e4eaa32f294e9f";
+const version = prefix + "310205ca35787e51";
 const urls = [
   "index.html",
   "manifest.webmanifest",

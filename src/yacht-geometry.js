@@ -40,8 +40,10 @@ export function yachtFootprint(offset = 0) {
   return points;
 }
 
-export function insideYacht(x, z) {
-  const dx = Math.max(0, Math.abs(x) - (halfX - corner));
-  const dz = Math.max(0, Math.abs(z) - (halfZ - corner));
-  return dx * dx + dz * dz <= corner * corner;
+export function insideYacht(x, z, inset = 0) {
+  const dx = Math.abs(x) - (halfX - corner);
+  const dz = Math.abs(z) - (halfZ - corner);
+  const distance = Math.hypot(Math.max(0, dx), Math.max(0, dz)) +
+    Math.min(0, Math.max(dx, dz));
+  return distance <= corner - inset;
 }
