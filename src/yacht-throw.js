@@ -62,7 +62,7 @@ export function yachtOptions(studio) {
     material: studio.material,
     color: studio.color,
     shape: studio.shape,
-    side: dieSide(studio.count),
+    side: dieSide(studio.count) * 0.9,
     count: 5,
     surface: "felt",
     trayStyle: "yacht",
@@ -239,6 +239,7 @@ export class CupThrow {
   }
   startPass(indices) {
     this.active = indices.slice();
+    this.settlingTaps = 0;
     this.origins = this.dice.map((b) => b.position.clone());
     this.time = 0;
     this.phase = this.loaded ? "shaking" : "loading";
@@ -398,6 +399,49 @@ export class CupThrow {
     }
     return best;
   }
+  settleLeaningDice(indices) {
+    // Keep readable faces fixed. A short hop toward clear felt frees the
+    // leaning dice; gravity and contact still determine their final faces.
+    for (const id of this.active) {
+      const b = this.dice[id];
+      if (!indices.includes(id)) {
+        b.type = Body.STATIC;
+        b.updateMassProperties();
+        continue;
+      }
+      const { x, z } = b.position;
+      const center = Math.atan2(-z, -x);
+      const others = this.dice.filter(
+        (other) => other !== b && other.world === this.world,
+      );
+      let direction = center;
+      let bestGap = -1;
+      for (let k = 0; k < 8; k++) {
+        const angle = center + (k * Math.PI) / 4;
+        const tx = x + Math.cos(angle) * b.side * 1.6;
+        const tz = z + Math.sin(angle) * b.side * 1.6;
+        if (!insideYacht(tx, tz)) continue;
+        const gap = Math.min(
+          4 * b.side ** 2,
+          ...others.map(
+            (other) =>
+              (other.position.x - tx) ** 2 + (other.position.z - tz) ** 2,
+          ),
+        );
+        if (gap > bestGap) {
+          bestGap = gap;
+          direction = angle;
+        }
+      }
+      b.wakeUp();
+      b.watch.stable = 0;
+      b.velocity.set(3.6 * Math.cos(direction), 2.8, 3.6 * Math.sin(direction));
+    }
+    this.active = indices;
+    this.engine.bodies = indices.map((id) => this.dice[id]);
+    this.engine.beginRoll();
+    this.settlingTaps++;
+  }
   advance() {
     if (!this.playing) return null;
     this.time += DT;
@@ -434,8 +478,6 @@ export class CupThrow {
     }
     this.sync();
     if (this.engine.rolling) return null;
-    this.playing = false;
-    this.phase = "ready";
     const invalidIds = [];
     for (const id of this.active) {
       const b = this.dice[id],
@@ -451,6 +493,12 @@ export class CupThrow {
         this.tablePoses[id] = snapshot(b);
       }
     }
+    if (invalidIds.length && this.settlingTaps < 2) {
+      this.settleLeaningDice(invalidIds);
+      return null;
+    }
+    this.playing = false;
+    this.phase = "ready";
     if (invalidIds.length) {
       this.invalid = this.engine.invalidReason ?? "cocked";
       if (this.recoveries < 2) {

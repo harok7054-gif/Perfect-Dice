@@ -16,6 +16,13 @@ import {
 } from "./yacht-rules.js";
 
 const $ = (id) => document.getElementById(id);
+const scoreLabels = {
+  empty: "빈 칸",
+  recorded: "기록 완료",
+  forecast: "예상",
+  available: "선택 가능, 예상",
+  selected: "선택 중, 예상",
+};
 export function setupYacht({
   audio,
   readStudio,
@@ -72,7 +79,12 @@ export function setupYacht({
       '</button></th><td><button class="y-points" type="button"></button></td><td><button class="y-points" type="button"></button></td>';
     const [name, ...points] = tr.querySelectorAll("button");
     name.onclick = () => select(i);
-    points.forEach((b) => (b.onclick = () => select(i)));
+    points.forEach((b) => {
+      const chip = document.createElement("span");
+      chip.className = "y-score-chip";
+      b.append(chip);
+      b.onclick = () => select(i);
+    });
     $("y-rows").append(tr);
     if (i === 5) {
       upperRow = subtotalRow("상단 합 / 63", "");
@@ -174,7 +186,6 @@ export function setupYacht({
     $("y-round").textContent = m.round;
     $("y-left").textContent =
       (m.done ? 0 : 3 - m.rolls - (m.phase === "rolling" ? 1 : 0)) + "회 남음";
-    $("y-score-table").dataset.player = m.done ? "" : String(m.player);
     const tours = m.sheets.map(totals);
     const faces = m.phase === "choose" ? scoreHand(m.values) : null;
     for (let p = 0; p < 2; p++) {
@@ -187,24 +198,29 @@ export function setupYacht({
     }
     rows.forEach(({ tr, name, points }, i) => {
       const available = userChoice && m.sheets[m.player][i] === null;
+      const chosen = available && selected === i;
       name.disabled = !available;
-      name.setAttribute("aria-pressed", String(selected === i));
-      tr.classList.toggle("y-chosen", selected === i);
+      name.setAttribute("aria-pressed", String(chosen));
+      tr.classList.toggle("y-chosen", chosen);
       points.forEach((b, p) => {
-        const saved = m.sheets[p][i],
-          suggestion = p === m.player && saved === null && faces;
-        const v = saved ?? (suggestion ? faces[i] : null);
-        b.disabled = !(p === m.player && available);
-        b.textContent = v === null ? "–" : String(v);
-        b.className =
-          "y-points" + (suggestion ? " future" : v === null ? " blank" : "");
+        const saved = m.sheets[p][i];
+        const canPick = p === m.player && available;
+        const estimate = p === m.player && faces ? faces[i] : null;
+        const value = saved ?? estimate;
+        let state = saved === null ? "empty" : "recorded";
+        if (canPick) state = chosen ? "selected" : "available";
+        else if (saved === null && estimate !== null) state = "forecast";
+
+        const chip = b.firstElementChild;
+        chip.dataset.state = state;
+        chip.textContent = value === null ? "–" : String(value);
+        b.disabled = !canPick;
+        if (canPick) b.setAttribute("aria-pressed", String(chosen));
+        else b.removeAttribute("aria-pressed");
         b.setAttribute(
           "aria-label",
-          m.names[p] +
-            " " +
-            CATEGORIES[i].label +
-            " " +
-            (v === null ? "빈 칸" : v + "점"),
+          `${m.names[p]} ${CATEGORIES[i].label}, ${scoreLabels[state]}` +
+            (value === null ? "" : ` ${value}점`),
         );
       });
     });
@@ -271,7 +287,7 @@ export function setupYacht({
             settling: "주사위가 멈추기를 기다리는 중입니다.",
           }[cupPhase] ?? "컵을 준비합니다.");
     else if (m.phase === "retry")
-      status = "주사위가 걸리거나 나갔습니다. 같은 투척을 다시 하세요.";
+      status = "주사위가 기대어 멈췄습니다. 같은 투척을 다시 하세요.";
     else if (m.computer)
       status = m.rolls
         ? "컴퓨터가 보관할 눈과 점수를 고릅니다."

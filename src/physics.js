@@ -12,7 +12,6 @@ import {
 import {
   EDGES,
   RIM_PROFILE,
-  YACHT_TRAY_SCALE,
   dieSide,
   TRAY,
   SURFACES,
@@ -159,13 +158,61 @@ function prism(pointsA, pointsB, material, kind) {
   return staticConvex([...pointsA, ...pointsB], faces, material, kind);
 }
 
-function addTray(world, floorMaterial, railMaterial, scale, yacht) {
-  const outline = yacht
-    ? (offset) => yachtFootprint(offset * scale.x)
-    : footprint;
-  const point = (x, y, z) => new Vec3(x, y * scale.y, z);
-  const floor = outline(0.001);
-  const layer = (y) => floor.map(([x, z]) => point(x, y, z));
+const yachtWalls = yachtFootprint().map(([x, z], i, outline) => {
+  const [u, v] = outline[(i + 1) % outline.length];
+  const outward = new Vec3(v - z, 0, x - u);
+  outward.normalize();
+  return { x, z, outward, limit: x * outward.x + z * outward.z };
+});
+
+function addYachtWell(world, floorMaterial, railMaterial) {
+  const floor = new Body({ material: floorMaterial, shape: new Plane() });
+  floor.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
+  floor.kind = "floor";
+  world.addBody(floor);
+
+  // Each edge of the visible well continues as an inward-facing collision
+  // plane above the rail. A high throw can rebound but cannot land on the lip.
+  for (const { x, z, outward } of yachtWalls) {
+    const wall = new Body({
+      material: railMaterial,
+      shape: new Plane(),
+      position: new Vec3(x, 0, z),
+      collisionFilterMask: 1, // The animated cup can enter and leave the table.
+    });
+    wall.quaternion.setFromVectors(Vec3.UNIT_Z, outward.negate());
+    wall.kind = "wall";
+    world.addBody(wall);
+  }
+}
+
+function containFastYachtDie(body, restitution) {
+  // A discrete step can cross a wall before the solver sees a contact.
+  // Move the entire die back inside all edges and reflect its outward speed.
+  const p = body.position;
+  const hit = yachtWalls.find(({ outward, limit }) => p.dot(outward) > limit);
+  if (!hit) return;
+  let scale = 1;
+  for (const { outward, limit } of yachtWalls) {
+    const distance = p.dot(outward);
+    if (distance > 0)
+      scale = Math.min(scale, (limit - body.boundingRadius) / distance);
+  }
+  p.x *= scale;
+  p.z *= scale;
+  const speed = body.velocity.dot(hit.outward);
+  if (speed > 0)
+    body.velocity.addScaledVector(
+      -(1 + restitution) * speed,
+      hit.outward,
+      body.velocity,
+    );
+  body.aabbNeedsUpdate = true;
+}
+
+function addTray(world, floorMaterial, railMaterial) {
+  const floor = footprint(0.001);
+  const layer = (y) => floor.map(([x, z]) => new Vec3(x, y, z));
   world.addBody(prism(layer(TRAY.base), layer(0), floorMaterial, "floor"));
   const profile = [
     [0, TRAY.base],
@@ -174,7 +221,7 @@ function addTray(world, floorMaterial, railMaterial, scale, yacht) {
     [TRAY.outer, TRAY.base],
   ];
   const rings = profile.map(([offset, y]) =>
-    outline(offset).map(([x, z]) => point(x, y, z)),
+    footprint(offset).map(([x, z]) => new Vec3(x, y, z)),
   );
   for (let i = 0; i < floor.length; i++) {
     world.addBody(
@@ -189,7 +236,7 @@ function addTray(world, floorMaterial, railMaterial, scale, yacht) {
   const desk = new Body({
     material: railMaterial,
     shape: new Plane(),
-    position: new Vec3(0, TRAY.base * scale.y - 0.005, 0),
+    position: new Vec3(0, TRAY.base - 0.005, 0),
   });
   desk.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
   desk.kind = "desk";
@@ -250,15 +297,8 @@ export class DiceTable {
     this.floorPair = this.addPair(this.dieMaterial, this.floorMaterial);
     this.railPair = this.addPair(this.dieMaterial, this.railMaterial);
     this.dicePair = this.addPair(this.dieMaterial, this.dieMaterial);
-    this.trayScale =
-      options.trayStyle === "yacht" ? YACHT_TRAY_SCALE : { x: 1, y: 1, z: 1 };
-    addTray(
-      this.world,
-      this.floorMaterial,
-      this.railMaterial,
-      this.trayScale,
-      options.trayStyle === "yacht",
-    );
+    const buildTray = options.trayStyle === "yacht" ? addYachtWell : addTray;
+    buildTray(this.world, this.floorMaterial, this.railMaterial);
     this.bodies = [];
     this.reset(options);
   }
@@ -275,7 +315,8 @@ export class DiceTable {
     const { material, surface, count, shape } = options;
     Object.assign(this.floorPair, contactPair(material, surface));
     Object.assign(this.railPair, contactPair(material, "wood"));
-    this.railPair.restitution *= 0.65;
+    if (options.trayStyle === "yacht") this.railPair.friction *= 0.4;
+    else this.railPair.restitution *= 0.65;
     [this.dicePair.restitution, this.dicePair.friction] =
       SELF_CONTACT[material];
     this.bodies.forEach((body) => this.world.removeBody(body));
@@ -475,6 +516,8 @@ export class DiceTable {
     // Rolling resistance acts while touching the floor. Surface and radius both matter.
     for (const b of this.bodies) {
       if (b.sleepState === Body.SLEEPING) continue;
+      if (this.options.trayStyle === "yacht" && b.world === this.world)
+        containFastYachtDie(b, this.railPair.restitution);
       const grounded = this.world.contacts.some(
         (c) =>
           (c.bi === b && c.bj.kind === "floor") ||

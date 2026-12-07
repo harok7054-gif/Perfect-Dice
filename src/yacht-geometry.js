@@ -2,10 +2,11 @@
 import { TRAY, YACHT_TRAY_SCALE } from "./config.js";
 
 export const YACHT_CUP_SCALE = 2.1;
+export const YACHT_RAIL_HEIGHT = 1.6;
 export const YACHT_RACK = {
   spacing: 1.35,
   z: -3.58,
-  floor: 0.54,
+  floor: YACHT_RAIL_HEIGHT - 0.164,
   width: 1.21,
   depth: 1.21,
 };

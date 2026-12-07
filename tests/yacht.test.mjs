@@ -14,8 +14,13 @@ import {
   totals,
   computerChoice,
 } from "../src/yacht-rules.js";
-import { rackSlot } from "../src/yacht-geometry.js";
-import { topFace } from "../src/physics.js";
+import {
+  insideYacht,
+  rackSlot,
+  YACHT_RAIL_HEIGHT,
+  yachtFootprint,
+} from "../src/yacht-geometry.js";
+import { DiceTable, topFace } from "../src/physics.js";
 
 const all = [0, 1, 2, 3, 4],
   sixes = [6, 6, 6, 6, 6];
@@ -33,7 +38,39 @@ function finishCup(cup) {
   }
   assert.fail("cup sequence did not settle");
 }
-test("studio defaults and Yacht’s five matching dice use the last Studio die size and identity", () => {
+test("Yacht returns fast throws from every straight and rounded wall, even above the rim", () => {
+  const table = new DiceTable({ ...yachtOptions(DEFAULTS), count: 1 });
+  const [die] = table.bodies;
+  const outline = yachtFootprint();
+  for (const [i, [x, z]] of outline.entries()) {
+    const [u, v] = outline[(i + 1) % outline.length];
+    const length = Math.hypot(u - x, v - z);
+    const nx = (v - z) / length;
+    const nz = (x - u) / length;
+    for (const [height, speed] of [
+      [die.side, 22],
+      [YACHT_RAIL_HEIGHT + 1.3, 22],
+      [YACHT_RAIL_HEIGHT + 1.3, 190], // Cross the wall in one integration step.
+    ]) {
+      table.beginRoll();
+      die.position.set((x + u) / 2 - nx * 1.2, height, (z + v) / 2 - nz * 1.2);
+      die.quaternion.set(0, 0, 0, 1);
+      die.aabbNeedsUpdate = true;
+      die.wakeUp();
+      die.velocity.set(speed * nx, 1, speed * nz);
+      die.angularVelocity.set(1.5, 4, -1.3);
+      let reflected = false;
+      for (let step = 0; step < 36; step++) {
+        table.step(false);
+        assert.ok(insideYacht(die.position.x, die.position.z));
+        if (die.velocity.x * nx + die.velocity.z * nz < -0.5)
+          reflected = true;
+      }
+      assert.ok(reflected, `no inward rebound on edge ${i} at height ${height}, speed ${speed}`);
+    }
+  }
+});
+test("Yacht keeps the Studio die style and scales its five dice down by ten percent", () => {
   assert.deepEqual(DEFAULTS, {
     material: "solid",
     color: "#86ced2",
@@ -62,14 +99,14 @@ test("studio defaults and Yacht’s five matching dice use the last Studio die s
     material: "steel",
     color: "#ff6f61",
     shape: "round",
-    side: dieSide(3),
+    side: dieSide(3) * 0.9,
     count: 5,
     surface: "felt",
     trayStyle: "yacht",
   });
   const t = new CupThrow(options);
   assert.equal(t.dice.length, 5);
-  assert.ok(t.dice.every((d) => d.side === dieSide(3)));
+  assert.ok(t.dice.every((d) => d.side === dieSide(3) * 0.9));
   assert.equal(
     t.engine.floorPair.friction,
     contactPair("steel", "felt").friction,
@@ -185,6 +222,7 @@ test("the same five dice collide inside an open cup, leave its mouth and settle 
     for (let k = 0; k < 4000 && !first; k++) {
       const before = dice.map(inside);
       first = s.advance();
+      assert.ok(dice.every((b) => insideYacht(b.position.x, b.position.z)));
       if (s.recoveries === 0) {
         for (const [i, b] of dice.entries()) {
           assert.equal(b.world, s.world);

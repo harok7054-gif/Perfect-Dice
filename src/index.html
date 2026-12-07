@@ -135,6 +135,11 @@
         </div>
         <button class="y-underlink" id="y-new">새 경기</button>
       </header>
+      <p class="y-score-key">
+        <span><i class="y-score-chip" data-state="recorded" aria-hidden="true"></i>기록 완료</span>
+        <span><i class="y-score-chip" data-state="available" aria-hidden="true"></i>선택 가능</span>
+        <span><i class="y-score-chip" data-state="selected" aria-hidden="true"></i>선택 중</span>
+      </p>
       <table id="y-score-table">
         <thead>
           <tr>
@@ -161,7 +166,7 @@
 <dialog id="y-help" class="y-dialog" aria-labelledby="yh-title"><div class="dialog-top"><svg class="icon" aria-hidden="true"><use href="#i-yacht"/></svg><button class="round-btn" id="yh-close" aria-label="게임 방법 닫기"><svg class="icon"><use href="#i-close"/></svg></button></div><h2 id="yh-title">요트 다이스</h2><dl>
 <dt>① 컵으로 던지기</dt><dd>한 턴에 최대 세 번 던집니다. 오른쪽 컵을 누르거나 트레이를 밀거나, 던지기 버튼을 누르세요. 컵을 흔들면 안에 담긴 주사위가 서로 부딪히고, 입구가 기울면서 펠트 위로 쏟아집니다. 스페이스 키로도 던질 수 있어요.</dd>
 <dt>② 주사위 보관하기</dt><dd>트레이 안의 주사위를 누르면 위쪽의 같은 번호 슬롯으로 옮겨집니다. 슬롯의 주사위를 다시 누르면 보관이 풀립니다. 숫자 키 1~5도 사용할 수 있어요. 다음 투척에는 보관하지 않은 주사위만 컵에 담깁니다.</dd>
-<dt>③ 점수 기록하기</dt><dd>첫 투척부터 빈 칸을 골라 점수를 기록할 수 있습니다. 조건이 맞지 않는 칸은 0점으로 채울 수 있어요. 두 사람이 번갈아 12칸씩 채우고 총점이 높은 쪽이 이깁니다.</dd>
+<dt>③ 점수 기록하기</dt><dd>첫 투척부터 내 열의 + 표시에서 예상 점수를 고를 수 있어요. 선택한 칸은 자주색으로 표시되고, 점수를 기록하면 ✓ 표시가 붙습니다. 0점도 한 칸을 채웁니다. 두 사람이 번갈아 12칸씩 채우고 총점이 높은 쪽이 이깁니다.</dd>
 <dt>족보와 보너스</dt><dd>숫자 여섯 칸의 합이 63점 이상이면 35점을 더합니다. 초이스·포 다이스·풀 하우스는 다섯 눈의 합, 스몰·라지 스트레이트는 15·30점, 요트는 50점입니다. 같은 눈 다섯 개는 포 다이스와 풀 하우스로도 기록할 수 있어요.</dd></dl><button class="y-roll" id="yh-done">알겠어요</button></dialog>
 <dialog id="y-confirm" class="y-dialog" aria-labelledby="yc-title"><h2 id="yc-title">새 경기를 시작할까요?</h2><p id="yc-description">진행 중인 경기의 점수표가 초기화됩니다.</p><div class="y-dialog-actions"><button id="yc-cancel" class="y-secondary">취소</button><button id="yc-ok" class="y-roll">새 경기</button></div></dialog>
 <dialog id="how" aria-labelledby="how-title"><div class="dialog-top"><span class="setting-icon"><svg class="icon"><use href="#i-help"/></svg></span><button id="close-help" class="round-btn" aria-label="사용법 닫기"><svg class="icon"><use href="#i-close"/></svg></button></div><h2 id="how-title">How to play</h2>

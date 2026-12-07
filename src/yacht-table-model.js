@@ -8,7 +8,12 @@ import {
   ShapeUtils,
   Vector2,
 } from "three";
-import { rackSlot, YACHT_RACK, yachtFootprint } from "./yacht-geometry.js";
+import {
+  rackSlot,
+  YACHT_RACK,
+  YACHT_RAIL_HEIGHT,
+  yachtFootprint,
+} from "./yacht-geometry.js";
 
 export const YACHT_KEY_LIGHT = [5.2, 8.2, -3.0];
 export const YACHT_FINISHES = {
@@ -65,10 +70,13 @@ export function yachtTableSurfaces() {
   }
   const playing = yachtFootprint(0.009);
   const throat = yachtFootprint(0.035);
+  const lip = YACHT_RAIL_HEIGHT;
+  const liner = yachtFootprint(0.012);
+  const bevel = yachtFootprint(0.026);
   cap(playing, [], 0, "felt");
-  band(playing, -0.003, yachtFootprint(0.012), 0.46, "throat");
-  band(yachtFootprint(0.012), 0.46, yachtFootprint(0.026), 0.65, "rubber");
-  band(yachtFootprint(0.026), 0.65, throat, 0.704, "molding");
+  band(playing, -0.003, liner, lip - 0.24, "throat");
+  band(liner, lip - 0.24, bevel, lip - 0.054, "rubber");
+  band(bevel, lip - 0.054, throat, lip, "molding");
 
   const seatLoops = [],
     mouths = [];
@@ -79,27 +87,27 @@ export function yachtTableSurfaces() {
     const mouth = slotLoop(x, z, YACHT_RACK.width, 1.0, 0.126);
     cap(seat, [], y, "seat");
     band(seat, y, seam, y + 0.027, "pocket");
-    band(seam, y + 0.027, mouth, 0.704, "rubber");
+    band(seam, y + 0.027, mouth, lip, "rubber");
     mouths.push(mouth);
     seatLoops.push(seat);
   }
   const plate = surround(0.115, 1.08);
-  cap(plate, [throat, ...mouths], 0.704, "molding");
+  cap(plate, [throat, ...mouths], lip, "molding");
   // Alternating shallow bevels catch a thin highlight inside each molded ridge.
-  let previous = [plate, 0.704];
+  let previous = [plate, lip];
   for (const [offset, extension, y, finish] of [
-    [0.15, 1.064, 0.718, "edge"],
-    [0.19, 1.045, 0.676, "groove"],
-    [0.226, 1.027, 0.682, "rubber"],
-    [0.254, 1.013, 0.714, "molding"],
-    [0.284, 1.0, 0.722, "edge"],
-    [0.326, 0.985, 0.682, "groove"],
-    [0.35, 0.979, 0.689, "rubber"],
-    [0.393, 0.965, 0.72, "molding"],
-    [0.447, 0.95, 0.733, "edge"],
-    [0.486, 0.934, 0.724, "pewter"],
-    [0.512, 0.923, 0.665, "pewter"],
-    [0.524, 0.921, 0.593, "molding"],
+    [0.15, 1.064, lip + 0.014, "edge"],
+    [0.19, 1.045, lip - 0.028, "groove"],
+    [0.226, 1.027, lip - 0.022, "rubber"],
+    [0.254, 1.013, lip + 0.010, "molding"],
+    [0.284, 1.0, lip + 0.018, "edge"],
+    [0.326, 0.985, lip - 0.022, "groove"],
+    [0.35, 0.979, lip - 0.015, "rubber"],
+    [0.393, 0.965, lip + 0.016, "molding"],
+    [0.447, 0.95, lip + 0.029, "edge"],
+    [0.486, 0.934, lip + 0.020, "pewter"],
+    [0.512, 0.923, lip - 0.039, "pewter"],
+    [0.524, 0.921, lip - 0.111, "molding"],
     [0.529, 0.918, -0.22, "rubber"],
     [0.497, 0.92, -0.39, "groove"],
     [0.437, 0.92, -0.47, "rubber"],

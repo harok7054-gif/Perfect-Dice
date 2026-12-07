@@ -1807,6 +1807,21 @@ body.yacht-open {
   color: #41301e;
   font-variant-numeric: tabular-nums;
 }
+.y-score-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 9px;
+  margin: 0 0 9px;
+  color: #51473c;
+  font-size: 0.8125rem;
+  font-weight: 650;
+}
+.y-score-key > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
 .y-page table {
   width: 100%;
   border-collapse: collapse;
@@ -1871,30 +1886,82 @@ body.yacht-open {
   flex-shrink: 0;
 }
 .y-points {
-  padding: 0;
+  padding: 2px 3px;
   justify-content: center;
   font-size: 15px;
   font-weight: 740;
 }
-.y-points.blank {
-  color: #b5a88c;
+.y-score-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.15em;
+  line-height: 1;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.y-points .y-score-chip {
+  width: 100%;
+  max-width: 4.2rem;
+  min-height: 24px;
+}
+.y-score-key .y-score-chip {
+  width: 17px;
+  height: 17px;
+  font-style: normal;
+}
+.y-score-chip[data-state="empty"] {
+  color: #887b65;
+}
+.y-score-chip[data-state="forecast"] {
+  color: #695d50;
+  font-weight: 550;
+}
+.y-score-chip[data-state="forecast"]::before {
+  content: "예상";
+  font-size: 0.75em;
+}
+.y-score-chip[data-state="recorded"] {
+  background: #e0e3da;
+  color: #384638;
+}
+.y-score-chip[data-state="recorded"]::before {
+  content: "✓";
+  font-weight: 800;
+}
+.y-score-chip[data-state="available"] {
+  background: #fff6ed;
+  color: #812e40;
+  border: 1.5px dashed #a15c68;
+}
+.y-score-chip[data-state="available"]::before {
+  content: "+";
+}
+.y-score-chip[data-state="selected"] {
+  background: var(--wine);
+  color: white;
+  border-color: var(--wine);
+}
+.y-score-chip[data-state="selected"]::before {
+  content: "●";
+  font-size: 0.65em;
 }
 .y-page th.y-current {
-  background: #644a26;
-}
-#y-score-table[data-player="0"] .y-score-row td:nth-child(2),
-#y-score-table[data-player="1"] .y-score-row td:nth-child(3) {
-  background: #f7e5a7;
-}
-.y-points.future {
-  color: #664225;
+  background: var(--wine);
 }
 .y-cat:enabled:hover,
-.y-points:enabled:hover,
-.y-chosen .y-cat,
-.y-chosen .y-points.future {
-  background: #e4b85e;
-  color: #392715;
+.y-points:enabled:hover [data-state="available"],
+.y-chosen .y-cat {
+  background: #f1ded8;
+  color: #602334;
+}
+.y-chosen .y-cat {
+  box-shadow: inset 3px 0 var(--wine);
+}
+.y-score-row button:focus-visible {
+  outline: 2px solid #4c1d31;
+  outline-offset: -2px;
 }
 .y-sub th,
 .y-sub td {
@@ -2103,6 +2170,9 @@ body.yacht-open {
   .y-score-row > * {
     min-height: 44px;
     height: 44px;
+  }
+  .y-points .y-score-chip {
+    min-height: 31px;
   }
   .y-record:enabled {
     position: sticky;

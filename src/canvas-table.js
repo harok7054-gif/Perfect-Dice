@@ -23,7 +23,12 @@ import {
   YACHT_KEY_LIGHT,
   yachtTableSurfaces,
 } from "./yacht-table-model.js";
-import { YACHT_RACK, insideYacht, yachtFootprint } from "./yacht-geometry.js";
+import {
+  YACHT_RACK,
+  YACHT_RAIL_HEIGHT,
+  insideYacht,
+  yachtFootprint,
+} from "./yacht-geometry.js";
 
 const geometryCache = new Map();
 const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
@@ -155,7 +160,9 @@ export class CanvasTable {
       index = (index + 1) % count;
       indices.push(index);
     }
-    const lip = yachtFootprint(0.035).map(([x, z]) => this.xyz(x, 0.704, z));
+    const lip = yachtFootprint(0.035).map(([x, z]) =>
+      this.xyz(x, YACHT_RAIL_HEIGHT, z),
+    );
     const foot = yachtTableSurfaces().outer.map(([x, z]) =>
       this.xyz(x, -0.47, z),
     );
@@ -220,7 +227,11 @@ export class CanvasTable {
     ctx.shadowColor = "rgba(49,26,13,.27)";
     ctx.shadowBlur = scale * 0.18;
     const casting = table.outer.map(([x, z]) => {
-      const p = shadowCenter({ x, y: 0.67, z }, -0.47, YACHT_KEY_LIGHT);
+      const p = shadowCenter(
+        { x, y: YACHT_RAIL_HEIGHT, z },
+        -0.47,
+        YACHT_KEY_LIGHT,
+      );
       return this.xyz(p.x, -0.47, p.z);
     });
     this.poly(casting, "rgba(49,25,15,.24)");
@@ -253,7 +264,8 @@ export class CanvasTable {
         grad.addColorStop(0, "rgba(255,174,142,.095)");
         grad.addColorStop(1, "rgba(67,15,20,.14)");
         this.poly(rim, grad);
-        for (const h of [0.46, 0.59, 0.71]) {
+        for (const fraction of [0.65, 0.83, 1]) {
+          const h = YACHT_RAIL_HEIGHT * fraction;
           const window = loop.map(([x, z]) => {
             const p = shadowCenter({ x, y: h, z }, 0, YACHT_KEY_LIGHT);
             return this.xyz(p.x, 0, p.z);
@@ -493,7 +505,7 @@ export class CanvasTable {
         this.yacht
           ? yachtTableSurfaces().outer.flatMap(([x, z]) => [
               this.xyz(x, -0.47, z),
-              this.xyz(x, 0.74, z),
+              this.xyz(x, YACHT_RAIL_HEIGHT + 0.04, z),
             ])
           : [
               ...this.ring(TRAY.outer, TRAY.wall),
@@ -516,7 +528,9 @@ export class CanvasTable {
       ? yachtTableSurfaces().floor.map(([x, z]) => this.xyz(x, 0, z))
       : this.ring(0.001, 0);
     this.trayOutside = this.yacht
-      ? yachtTableSurfaces().outer.map(([x, z]) => this.xyz(x, 0.69, z))
+      ? yachtTableSurfaces().outer.map(([x, z]) =>
+          this.xyz(x, YACHT_RAIL_HEIGHT, z),
+        )
       : this.ring(TRAY.outer, TRAY.base);
     this.frontMask =
       options.trayStyle === "yacht" ? this.frontRailMask() : null;
